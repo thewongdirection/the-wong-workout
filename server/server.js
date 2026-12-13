@@ -7,7 +7,8 @@ import http from 'node:http';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { SECURITY_HEADERS, createCoachEndpoint, sendJson } from './http.js';
+import { createCoachEndpoint, sendJson } from './http.js';
+import { COACH_PATH, SECURITY_HEADERS, VENDOR_CACHE_CONTROL } from './http-shared.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -67,7 +68,7 @@ async function serveStatic(req, res, root, pathname) {
     ...SECURITY_HEADERS,
     'Content-Type': CONTENT_TYPES[ext],
     'Content-Length': info.size,
-    'Cache-Control': file.includes(`${path.sep}vendor${path.sep}`) ? 'public, max-age=604800, immutable' : 'no-cache',
+    'Cache-Control': file.includes(`${path.sep}vendor${path.sep}`) ? VENDOR_CACHE_CONTROL : 'no-cache',
   });
   if (req.method === 'HEAD') return res.end();
   // The headers are already sent, so a read error can only cut the response short.
@@ -81,7 +82,7 @@ export function createServer({ root = PUBLIC_DIR, coachEndpoint = createCoachEnd
   async function route(req, res) {
     const pathname = requestPath(req.url);
     if (pathname === null) return sendJson(res, 400, { error: 'Bad request' });
-    if (pathname === '/api/coach') return coachEndpoint(req, res);
+    if (pathname === COACH_PATH) return coachEndpoint(req, res);
     return serveStatic(req, res, root, pathname);
   }
 

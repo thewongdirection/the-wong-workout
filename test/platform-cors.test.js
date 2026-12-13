@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { coachUrl, requestCoaching, saveFile } from '../public/js/platform.js';
 import { recordAnnotatedVideo } from '../public/js/recorder.js';
-import { corsHeaders, createCoachEndpoint, parseOrigins } from '../server/http.js';
+import { createCoachEndpoint } from '../server/http.js';
+import { corsHeaders, parseOrigins } from '../server/http-shared.js';
 import { createRateLimiter } from '../server/rate-limit.js';
 import { createServer } from '../server/server.js';
 

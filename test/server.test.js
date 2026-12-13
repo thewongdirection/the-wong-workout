@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, rm, symlink } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { SECURITY_HEADERS, clientKey, createCoachEndpoint } from '../server/http.js';
+import { clientKey, createCoachEndpoint } from '../server/http.js';
+import { addressKey } from '../server/http-shared.js';
 import { createRateLimiter } from '../server/rate-limit.js';
 import { createServer, resolveStaticPath } from '../server/server.js';
 
@@ -86,19 +87,22 @@ describe('clientKey', () => {
   });
 });
 
-describe('vercel.json', () => {
-  it('sends exactly the same security headers as the Node server', async () => {
-    const config = JSON.parse(await readFile(path.join(ROOT, 'vercel.json'), 'utf8'));
-    const all = config.headers.find((h) => h.source === '/(.*)').headers;
-    assert.deepEqual(Object.fromEntries(all.map((h) => [h.key, h.value])), { ...SECURITY_HEADERS });
-  });
-
-  it('loads styles and fonts from this site only', () => {
-    const csp = SECURITY_HEADERS['Content-Security-Policy'];
-    assert.match(csp, /style-src 'self';/);
-    assert.match(csp, /font-src 'self';/);
-    assert.doesNotMatch(csp, /https?:/);
-  });
+describe('addressKey (shared by the Node server and the Cloudflare Worker)', () => {
+  for (const [address, key] of [
+    ['203.0.113.7', '203.0.113.7'],
+    ['2001:db8::', '2001:db8:0:0::/64'],
+    ['::', '0:0:0:0::/64'],
+    ['fe80::1%eth0', 'fe80:0:0:0::/64'],
+    ['64:ff9b::192.0.2.1', '64:ff9b:0:0::/64'],
+    ['::FFFF:198.51.100.4', '198.51.100.4'],
+    ['1:2:3:4:5:6:7:8', '1:2:3:4::/64'],
+    ['unknown', 'unknown'],
+    ['1::2::3', '1::2::3'],
+    ['::1]:80/x?', '::1]:80/x?'],
+    ['12345::', '12345::'],
+  ]) {
+    it(`keys ${address} as ${key}`, () => assert.equal(addressKey(address), key));
+  }
 });
 
 describe('HTTP server', () => {

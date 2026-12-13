@@ -1,0 +1,11 @@
+# Static asset headers on Cloudflare (Workers static assets). Kept in step with
+# server/http-shared.js and vercel.json by test/hosting-config.test.js.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Cross-Origin-Opener-Policy: same-origin
+
+/vendor/*
+  Cache-Control: public, max-age=604800, immutable
