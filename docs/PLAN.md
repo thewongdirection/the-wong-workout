@@ -8,7 +8,8 @@ Repo: `thewongdirection/the-wong-workout` (currently empty).
 Steps 1–5 of phase 1 are done: the project lives in this repository, renamed to The Wong Workout.
 
 - Browser app: MediaPipe pose tracking, rep counting, per-rep form checks and scores for curl, squat, push-up and pull-up; skeleton overlay; "Save graded video". Fonts, pose model and runtime are self-hosted, so the page loads nothing from third parties.
-- `/api/coach`: validates a numbers-only payload, calls Claude (`claude-opus-5-5`, structured JSON output), validates the reply. Runs as a Node server or a Vercel function, with a per-client and a global rate limit.
+- `/api/coach`: validates a numbers-only payload, calls Claude (`claude-opus-5-5`, structured JSON output), validates the reply. Runs as a Cloudflare Worker (default host), a Node server or a Vercel function, with a per-client and a global rate limit; the endpoint logic is shared (`server/http-shared.js`).
+- Cloudflare hosting: `wrangler.jsonc` + `cloudflare/worker.js` (Worker with static assets, free plan); rate limits use Cloudflare's rate-limiting bindings; `public/_headers` carries the same headers as the other hosts. The 30 MB heavy pose model is stored as two parts (each under Cloudflare's 25 MiB file limit) and joined in the browser, the same on every host.
 - Web app manifest and icons, CORS allowlist and configurable API URL (groundwork for mobile).
 - The independent code and security review has been applied: every confirmed finding is fixed, each with a regression test.
 - CI (GitHub Actions) runs `npm ci` and `npm test` on pushes and pull requests.
@@ -17,6 +18,7 @@ Steps 1–5 of phase 1 are done: the project lives in this repository, renamed t
 Not yet done or verified:
 
 - No real Claude call has been made (no API key in this environment).
+- Nothing has been deployed to Cloudflare yet: checked locally with `wrangler dev` and `wrangler deploy --dry-run` only.
 - Form thresholds are tuned on synthetic poses only, not on real workout footage.
 - Nothing is committed or pushed.
 
@@ -35,11 +37,11 @@ Order matters; each step finishes before the next starts.
    - `npm audit`
    - `git status` shows only intended files
 6. **First push.** The repo is empty, so there is no base branch for a pull request: the initial commit goes straight to `main`. All later work goes on branches with draft pull requests.
-7. **Deploy on Vercel** (owner's steps, about five minutes):
-   - Import the repo at vercel.com, framework preset "Other".
-   - Add `ANTHROPIC_API_KEY` in Settings → Environment Variables.
+7. **Deploy on Cloudflare** (owner's steps, about ten minutes; full steps in README "Deploy to Cloudflare"):
+   - Workers & Pages → Create application → GitHub → this repo; Worker name `the-wong-workout`, build command `npm run vendor`, deploy command `npx wrangler deploy`.
+   - Add `ANTHROPIC_API_KEY` as a **Secret** under the Worker's Settings → Variables and Secrets.
    - Set a monthly spend limit on the Anthropic account.
-   - Deploy; `vercel.json` handles the build and headers.
+   - Vercel remains supported as an alternative (README "Deploy to Vercel").
 8. **Smoke-test the live URL**: grade a real clip on a phone and a laptop, press "Coach me" (first real Claude call), save the video.
 
 Exit: a public URL that grades a video and returns Claude coaching.
@@ -47,8 +49,8 @@ Exit: a public URL that grades a video and returns Claude coaching.
 ## Phase 2: harden before sharing widely
 
 1. **Calibrate on real footage.** Collect 2–3 clips per exercise (good and deliberately bad form). Adjust thresholds in `public/js/exercises.js`; add each clip's landmark trace as a test fixture.
-2. **Protect the Claude budget.** The built-in rate limit is per server instance. Add a shared limit (Vercel firewall rule or a small KV-backed limiter) and a daily request cap.
-3. **Offline and repeat-visit speed.** A service worker that caches the app shell and the 30 MB pose model.
+2. **Protect the Claude budget.** Partly done on Cloudflare: the Worker uses Cloudflare's rate-limiting bindings (10/min per client, 60/min overall), shared across instances but applied per Cloudflare location and approximate. Still to do: a daily request cap. On Vercel and the Node server the limits remain per instance.
+3. **Offline and repeat-visit speed.** A service worker that caches the app shell and the pose models (the 30 MB heavy model is two files).
 4. **Privacy page.** State plainly what stays on the device and what is sent to Claude.
 5. **More exercises**, if wanted: each is one entry in `exercises.js` plus tests.
 
@@ -65,7 +67,7 @@ Exit: a public URL that grades a video and returns Claude coaching.
 | Decision | Default |
 |---|---|
 | App name | The Wong Workout |
-| Hosting | Vercel |
+| Hosting | Cloudflare Workers (free plan); Vercel and the Node server still work |
 | Coaching model | `claude-opus-5-5` at low effort |
 | Licence | MIT |
 | Mobile approach | Capacitor wrapper first, native tracking only if needed |

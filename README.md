@@ -24,13 +24,17 @@ video ──► MediaPipe Pose (in browser) ──► 33 landmarks / frame
 | `public/js/analyze.js` | Pure analysis: side and facing detection, smoothing, rep detection (hysteresis), tempo, distance scaling, per-rep grading. A check that can't be seen in the video (e.g. the chin on a pull-up filmed from behind with the head hidden) is reported as "not measured" and costs no points. |
 | `public/js/coach-contract.js` | Shared by browser and server: the payload sent to Claude, strict validation, the prompt, and validation of Claude's reply. |
 | `public/js/pose.js` | MediaPipe Pose Landmarker wrapper (GPU with CPU fallback); model download with progress. |
+| `public/js/models.js` | The pose models (source URL, SHA-256, size) and the part files each is stored as. A model over 20 MiB is split into parts so no file exceeds Cloudflare's 25 MiB static-file limit; `pose.js` downloads and joins them. |
 | `public/js/video.js` | `<video>` helpers: loading, reading the duration (including WebM files that report none), cancellable seeking with a timeout. |
 | `public/js/overlay.js`, `recorder.js` | Skeleton/HUD drawing and "Save graded video" (MediaRecorder). |
 | `public/js/platform.js` | The app's only I/O seam: calls the coach API (same-origin, or a configured URL for mobile builds) and saves files. |
 | `server/coach-handler.js` | Validates input, calls the Claude API (`claude-opus-5-5`, structured JSON output, server-side refusal fallback on models that support it), and validates the reply. |
+| `server/http-shared.js` | The platform-neutral `/api/coach` logic shared by every host: security headers, body-size limit, CORS, client-address keys, status codes and error bodies. |
 | `server/server.js`, `server/http.js` | Zero-dependency static server + API endpoint with a CSP, body-size limit, a per-client rate limit and a global one. |
-| `api/coach.js` | The same endpoint as a Vercel serverless function. |
-| `scripts/vendor.mjs` | Copies the MediaPipe runtime and the Archivo fonts from `node_modules` and downloads the pinned pose models (SHA-256 verified) into `public/vendor/`. |
+| `cloudflare/worker.js`, `wrangler.jsonc` | The Cloudflare Worker: serves `public/` as static assets and handles `/api/coach`, rate limited with Cloudflare's rate-limiting bindings. |
+| `public/_headers` | Security and cache headers for static files on Cloudflare (the same as the Node server and `vercel.json`; a test keeps them in step). |
+| `api/coach.js`, `vercel.json` | The same endpoint as a Vercel serverless function, and Vercel's build and headers. |
+| `scripts/vendor.mjs` | Copies the MediaPipe runtime and the Archivo fonts from `node_modules`, downloads the pinned pose models (SHA-256 verified) into `public/vendor/` as the parts `models.js` lists, and fails if any file in `public/` is over 25 MiB. |
 
 ## Run it locally
 
@@ -38,6 +42,7 @@ Requires Node.js 20+.
 
 ```bash
 npm install            # also runs `npm run vendor` (puts ~55 MB of pose models, runtime and fonts in public/vendor/)
+                       # and installs Wrangler (Cloudflare's CLI, a dev dependency)
 export ANTHROPIC_API_KEY=sk-ant-...   # from https://console.anthropic.com
 npm start              # http://127.0.0.1:3000
 ```
@@ -57,13 +62,54 @@ Grading works without a key; only the **Coach me** button needs one.
 | `TRUST_PROXY` | unset | Set to `1` only behind a reverse proxy that appends the client address to `X-Forwarded-For` (the last entry is used). |
 | `ALLOWED_ORIGINS` | unset | Comma-separated origins allowed to call `/api/coach` cross-origin, e.g. a future mobile app (`capacitor://localhost,https://localhost`). Leave unset for the website. |
 
+On Cloudflare, `ANTHROPIC_API_KEY`, `COACH_MODEL`, `COACH_EFFORT` and `ALLOWED_ORIGINS` work the same way; the rate limits are set in `wrangler.jsonc` instead (see below), and `PORT`, `HOST` and `TRUST_PROXY` do not apply.
+
+## Deploy to Cloudflare (free, recommended)
+
+The app runs as one Cloudflare Worker on the free Workers plan: the Worker answers `/api/coach` and serves everything in `public/` as static assets. Everything is configured in `wrangler.jsonc`, so there is nothing to set up besides the API key.
+
+### From the dashboard (deploys on every push)
+
+1. Sign up or log in at [dash.cloudflare.com](https://dash.cloudflare.com).
+2. Go to **Workers & Pages** → **Create application** → **GitHub** (authorise Cloudflare's GitHub app for this repository if asked), then select this repository.
+3. Configure the project:
+   - **Project / Worker name:** `the-wong-workout` (it must match `name` in `wrangler.jsonc`, or the build fails).
+   - **Build command:** `npm run vendor`
+   - **Deploy command:** `npx wrangler deploy` (the default)
+   - **Root directory:** leave empty (the repository root).
+
+   Cloudflare installs the dependencies before the build command, and that install already runs `npm run vendor`; running it again as the build command is quick (everything is cached) and makes sure the pose models are in `public/vendor/` before deploying.
+4. Select **Save and Deploy**. When it finishes, the app is live at `https://the-wong-workout.<your-subdomain>.workers.dev`. Grading works now; coaching needs the key:
+5. Open the Worker → **Settings** → **Variables and Secrets** → **Add**. Choose type **Secret** (not Text), name `ANTHROPIC_API_KEY`, paste your key from [console.anthropic.com](https://console.anthropic.com), and select **Deploy**.
+6. Optional, same place: `COACH_MODEL`, `COACH_EFFORT` and `ALLOWED_ORIGINS` (type Text is fine; they are not secret). `wrangler.jsonc` sets `keep_vars`, so later deploys keep them.
+7. Set a monthly spend limit on your Anthropic account.
+
+Every push to the production branch now builds and deploys. Do not put the key in `wrangler.jsonc`, `.env` or a build variable: build variables are visible to the build, not to the running Worker.
+
+### From your computer (CLI)
+
+Wrangler is a dev dependency, so after `npm install` (Node.js 22.12+ for Wrangler):
+
+```bash
+npx wrangler login                          # opens the browser once
+npx wrangler deploy                         # uploads the Worker and public/
+npx wrangler secret put ANTHROPIC_API_KEY   # paste the key when asked
+```
+
+`npx wrangler dev` runs the same Worker locally at http://127.0.0.1:8787 (put `ANTHROPIC_API_KEY=...` in a `.dev.vars` file, which git ignores, to try coaching). `npx wrangler deploy --dry-run` checks the bundle without an account.
+
+### Limits on Cloudflare
+
+- Two rate-limiting bindings in `wrangler.jsonc` protect your Claude budget: 10 coach requests per minute per client (per IPv4 address, or per IPv6 /64, from `CF-Connecting-IP`) and 60 per minute in total. Cloudflare applies these per location and approximately, so treat them as abuse protection, not an exact cap; your Anthropic spend limit is the hard cap. To change them, edit `limit` in `wrangler.jsonc` and redeploy.
+- Free plan limits (checked in December 2026 against Cloudflare's docs; check [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) and [pricing](https://developers.cloudflare.com/workers/platform/pricing/) for current values): 100,000 Worker requests a day (requests for static files are free and unlimited, and only `/api/coach` and requests for missing files run the Worker), 10 ms CPU time per request (the coach call mostly waits on Claude, which does not count as CPU time), 50 outbound requests per request, 20,000 static files of up to 25 MiB each, and for Workers Builds 3,000 build minutes a month with a 20-minute timeout. Cloudflare's docs do not say which plans include the rate-limiting binding; if a deploy rejects it, check its current availability.
+
 ## Deploy to Vercel
 
 1. Import the repository in Vercel (framework preset: **Other**).
 2. Add `ANTHROPIC_API_KEY` under **Settings → Environment Variables**.
 3. Deploy. `vercel.json` runs `npm run vendor`, serves `public/`, sets the same security headers as the Node server, and `api/coach.js` handles coaching.
 
-The built-in rate limits (per client and global) are per serverless instance. For a public deployment, also set a spending limit on your Anthropic account and consider your platform's firewall or rate-limiting rules.
+The built-in rate limits (per client and global) are per serverless instance, so they are weaker on Vercel than on Cloudflare. For a public deployment, also set a spending limit on your Anthropic account and consider your platform's firewall or rate-limiting rules.
 
 ## Install on a phone
 
@@ -83,7 +129,7 @@ The code is laid out so the mobile apps can reuse almost everything:
 npm test
 ```
 
-The suite drives the analysis with synthetic pose data (clean reps, partial range and partial lockout, two-way torso swing, elbow drift, fast lowering, setup and racking around the set, mirrored videos, shallow squats, forward lean, sagging/piked push-ups, uneven pull-ups, pull-ups from behind, tracking dropouts and glitches) and covers payload/response validation, the Claude handler (with a fake client, so no key or network is needed), video seeking and cancellation (with a fake video element), static-file path safety, rate limiting and HTTP error handling. CI runs it on every push and pull request (`.github/workflows/test.yml`).
+The suite drives the analysis with synthetic pose data (clean reps, partial range and partial lockout, two-way torso swing, elbow drift, fast lowering, setup and racking around the set, mirrored videos, shallow squats, forward lean, sagging/piked push-ups, uneven pull-ups, pull-ups from behind, tracking dropouts and glitches) and covers payload/response validation, the Claude handler (with a fake client, so no key or network is needed), video seeking and cancellation (with a fake video element), static-file path safety, rate limiting and HTTP error handling on Node and in the Cloudflare Worker (with fake bindings), the split pose model and its download progress, and that the Node server, `vercel.json`, `public/_headers` and `wrangler.jsonc` stay in step. CI runs it on every push and pull request (`.github/workflows/test.yml`).
 
 ## Accuracy notes
 
