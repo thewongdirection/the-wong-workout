@@ -1,0 +1,23 @@
+{
+  "name": "the-wong-workout",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Grade every rep of your workout in the browser, then get coaching from Claude.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "vendor": "node scripts/vendor.mjs",
+    "postinstall": "node scripts/vendor.mjs",
+    "start": "node server/server.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.20.0",
+    "@fontsource/archivo": "5.3.0",
+    "@fontsource/archivo-black": "5.3.0",
+    "@mediapipe/tasks-vision": "1.2.3"
+  }
+}

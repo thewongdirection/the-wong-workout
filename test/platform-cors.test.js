@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import { coachUrl, requestCoaching, saveFile } from '../public/js/platform.js';
+import { recordAnnotatedVideo } from '../public/js/recorder.js';
+import { corsHeaders, createCoachEndpoint, parseOrigins } from '../server/http.js';
+import { createRateLimiter } from '../server/rate-limit.js';
+import { createServer } from '../server/server.js';
+
+const coaching = { headline: 'Nice set', strengths: [], fixes: [{ issue: 'a', cue: 'b', drill: 'c' }], nextSession: 'x' };
+const jsonResponse = (status, body) => ({ ok: status < 400, status, json: async () => body });
+
+describe('coach client', () => {
+  it('defaults to the same-origin endpoint', () => assert.equal(coachUrl(undefined), 'api/coach'));
+
+  it('uses a configured endpoint for packaged apps', () => {
+    const doc = { querySelector: () => ({ content: ' https://example.test/api/coach ' }) };
+    assert.equal(coachUrl(doc), 'https://example.test/api/coach');
+  });
+
+  it('posts JSON and validates the reply', async () => {
+    let call;
+    const fetchImpl = async (url, init) => ((call = { url, init }), jsonResponse(200, { coaching }));
+    const result = await requestCoaching({ exercise: 'curl' }, { fetchImpl });
+    assert.equal(call.url, 'api/coach');
+    assert.equal(call.init.headers['Content-Type'], 'application/json');
+    assert.deepEqual(JSON.parse(call.init.body), { exercise: 'curl' });
+    assert.equal(result.headline, 'Nice set');
+  });
+
+  it('surfaces the server error message', async () => {
+    const fetchImpl = async () => jsonResponse(429, { error: 'The coach is busy.' });
+    await assert.rejects(requestCoaching({}, { fetchImpl }), /The coach is busy/);
+  });
+
+  it('copes with a non-JSON error body', async () => {
+    const fetchImpl = async () => ({ ok: false, status: 502, json: async () => { throw new Error('html'); } });
+    await assert.rejects(requestCoaching({}, { fetchImpl }), /Coaching failed \(502\)/);
+  });
+
+  it('rejects a malformed success reply', async () => {
+    const fetchImpl = async () => jsonResponse(200, { coaching: { headline: '' } });
+    await assert.rejects(requestCoaching({}, { fetchImpl }));
+  });
+});
+
+describe('saveFile', () => {
+  const fakeDoc = (supportsDownload) => {
+    const clicks = [];
+    const doc = {
+      clicks,
+      body: { append() {} },
+      createElement: () => {
+        const a = { click: () => clicks.push(a.download), remove() {} };
+        if (supportsDownload) a.download = '';
+        return a;
+      },
+    };
+    return doc;
+  };
+
+  it('reports a started download', () => {
+    const doc = fakeDoc(true);
+    assert.equal(saveFile(new Blob(['x']), 'wong-workout-curl.mp4', { doc, revokeAfterMs: 0 }), true);
+    assert.deepEqual(doc.clicks, ['wong-workout-curl.mp4']);
+  });
+
+  it('reports failure where the browser cannot download files, without pretending', () => {
+    const doc = fakeDoc(false);
+    assert.equal(saveFile(new Blob(['x']), 'a.mp4', { doc }), false);
+    assert.deepEqual(doc.clicks, []);
+  });
+});
+
+describe('recordAnnotatedVideo', () => {
+  it('honours a signal that was aborted before it started', async () => {
+    const video = { pause: () => assert.fail('must not touch the video') };
+    await assert.rejects(recordAnnotatedVideo(video, () => {}, { signal: AbortSignal.abort() }), { name: 'AbortError' });
+  });
+});
+
+describe('CORS', () => {
+  const allowed = parseOrigins(' capacitor://localhost, https://localhost ,');
+
+  it('parses the allowlist', () => assert.deepEqual([...allowed], ['capacitor://localhost', 'https://localhost']));
+  it('is off by default', () => assert.equal(parseOrigins(undefined).size, 0));
+  it('allows only listed origins', () => {
+    assert.equal(corsHeaders('capacitor://localhost', allowed)['Access-Control-Allow-Origin'], 'capacitor://localhost');
+    assert.deepEqual(corsHeaders('https://evil.example', allowed), {});
+    assert.deepEqual(corsHeaders(undefined, allowed), {});
+  });
+
+  describe('endpoint', () => {
+    let server;
+    let base;
+    before(async () => {
+      const coachEndpoint = createCoachEndpoint({
+        handleCoach: async () => ({ status: 200, body: { coaching } }),
+        allow: createRateLimiter({ max: 100 }),
+        allowedOrigins: allowed,
+        logger: { error() {} },
+      });
+      server = createServer({ coachEndpoint });
+      await new Promise((r) => server.listen(0, '127.0.0.1', r));
+      base = `http://127.0.0.1:${server.address().port}/api/coach`;
+    });
+    after(() => new Promise((r) => server.close(r)));
+
+    it('answers a preflight from an allowed origin', async () => {
+      const res = await fetch(base, { method: 'OPTIONS', headers: { Origin: 'capacitor://localhost' } });
+      assert.equal(res.status, 204);
+      assert.equal(res.headers.get('access-control-allow-origin'), 'capacitor://localhost');
+    });
+
+    it('refuses a preflight from another origin', async () => {
+      const res = await fetch(base, { method: 'OPTIONS', headers: { Origin: 'https://evil.example' } });
+      assert.equal(res.status, 405);
+      assert.equal(res.headers.get('access-control-allow-origin'), null);
+    });
+
+    it('adds CORS headers to allowed POSTs only', async () => {
+      const post = (origin) => fetch(base, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: '{}' });
+      assert.equal((await post('https://localhost')).headers.get('access-control-allow-origin'), 'https://localhost');
+      assert.equal((await post('https://evil.example')).headers.get('access-control-allow-origin'), null);
+    });
+  });
+});
