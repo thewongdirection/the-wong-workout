@@ -2,7 +2,7 @@
 
 Grade every rep of your workout in the browser, then get coaching from Claude.
 
-Upload a short video of a **bicep curl, squat, push-up or pull-up**. The Wong Workout tracks your body frame by frame on your own device, counts reps, measures joint angles and tempo, scores every rep against a set of form checks, and plays your video back with a skeleton overlay. Press **Coach me**, and Claude turns the numbers into cues and drills for your weakest points.
+Upload a short video of one of **99 exercises**: strength lifts, bodyweight moves, conditioning, Pilates mat work and timed holds such as planks and wall sits. The Wong Workout tracks your body frame by frame on your own device, counts reps (or times the hold), measures joint angles and tempo, scores your form against a set of checks, and plays your video back with a skeleton overlay. Press **Coach me**, and Claude turns the numbers into cues and drills for your weakest points.
 
 **Privacy:** the video never leaves your device. Only a compact, numbers-only summary (rep scores, failed check ids, angles, timings) is sent to Claude, and only when you ask. The page loads nothing from third parties: the pose model, its runtime and the fonts are all served from this site.
 
@@ -11,7 +11,7 @@ Upload a short video of a **bicep curl, squat, push-up or pull-up**. The Wong Wo
 ```
 video ──► MediaPipe Pose (in browser) ──► 33 landmarks / frame
                                              │
-                               analyze.js: angles → reps → checks → score
+                               analyze.js: angles → reps or hold → checks → score
                                              │
                     overlay + rep list ◄─────┤
                                              ▼
@@ -20,8 +20,13 @@ video ──► MediaPipe Pose (in browser) ──► 33 landmarks / frame
 
 | Path | What it does |
 |---|---|
-| `public/js/exercises.js` | Exercise definitions: which angle to track, rep-counting thresholds, and the form checks (with weights and cues). Add an exercise here. |
+| `public/js/catalogue.js` | The exercise catalogue, by body area and group: name, movement pattern, filming hint, aliases and threshold overrides. Add an exercise here. |
+| `public/js/patterns/` | Movement patterns (squat, hinge, row, plank…): which angle to track, rep-counting thresholds or hold position, and the form checks (with weights and cues). `shared.js` documents what a pattern is made of. |
+| `public/js/measures.js`, `checks.js` | What can be measured on a tracked body, and the check factories every pattern shares. |
+| `public/js/exercises.js` | Combines each catalogue entry with its pattern; `getExercise(id)`. |
+| `public/js/menu.js` | For the exercise picker: the `MENU` tree, `listExercises()` and `searchExercises(query)`. |
 | `public/js/analyze.js` | Pure analysis: side and facing detection, smoothing, rep detection (hysteresis), tempo, distance scaling, per-rep grading. A check that can't be seen in the video (e.g. the chin on a pull-up filmed from behind with the head hidden) is reported as "not measured" and costs no points. |
+| `public/js/holds.js` | Timed holds: when the hold started and broke, form quality as a share of held time, and fatigue drift. |
 | `public/js/coach-contract.js` | Shared by browser and server: the payload sent to Claude, strict validation, the prompt, and validation of Claude's reply. |
 | `public/js/pose.js` | MediaPipe Pose Landmarker wrapper (GPU with CPU fallback); model download with progress and a SHA-256 check. |
 | `public/js/models.js` | The pose models (source URL, SHA-256, size) and the part files each is stored as. A model over 20 MiB is split into parts so no file exceeds Cloudflare's 25 MiB static-file limit; `pose.js` downloads and joins them. |
@@ -38,6 +43,59 @@ video ──► MediaPipe Pose (in browser) ──► 33 landmarks / frame
 | `public/_headers` | Security and cache headers for static files on Cloudflare (the same as the Node server and `vercel.json`; a test keeps them in step). |
 | `api/coach.js`, `vercel.json` | The same endpoint as a Vercel serverless function, and Vercel's build and headers. |
 | `scripts/vendor.mjs` | Copies the MediaPipe runtime and the Archivo fonts from `node_modules`, downloads the pinned pose models (SHA-256 verified) into `public/vendor/` as the parts `models.js` lists, and fails if any file in `public/` is over 25 MiB. |
+
+## Exercises
+
+| Area | Groups |
+|---|---|
+| Upper body | Push, Pull, Arms, Shoulders, Holds |
+| Lower body | Squat & lunge, Hinge, glutes & hamstrings, Calves, Holds |
+| Core | Floor, Hanging, Holds |
+| Full body | Conditioning |
+| Pilates | Core & flexion, Hips & legs, Back extension, Holds |
+
+`public/js/catalogue.js` is the full list. An exercise is a short entry that names a **movement pattern** and overrides only what differs, so 99 exercises share 45 patterns. To add one:
+
+```js
+{ id: 'frontsquat', name: 'Front squat', pattern: 'squat', options: { lean: 40 },
+  equipment: 'barbell', aliases: ['barbell front squat'], setup: SQUAT_SIDE },
+```
+
+The tests pick it up: they check the definition, count three synthetic reps (or time a synthetic hold) and send it through the coach contract. If its range of motion differs from its pattern's, add the range to `test/helpers/patterns.js`. A new kind of movement needs a new pattern, built from the shared checks, and one synthetic fault per check.
+
+- **Maturity.** The original four (bicep curl, squat, push-up, pull-up) are marked `calibrated`; everything else is `beta`: its thresholds are reasoned from biomechanics, not tuned on footage. The coach is told, so that it words borderline results carefully. (The original four have only been tuned on synthetic poses so far too; see `docs/PLAN.md`.)
+- **View.** Side-view exercises are graded on the body side that is easiest to see. Front-view exercises need both sides visible and can compare them.
+- **Alternating moves** (mountain climber, high knees, single leg stretch, scissors, dead bug, bird dog) count one rep per full left-right cycle, on the leg nearest the camera.
+- **Timed holds** (`mode: 'hold'`) have a position to be in rather than reps. Time counts once the position has been kept for a second, and a hold breaks after half a second out of it. The position is looser than the form checks, so a sagging plank is still held time, but loses points.
+
+### Result of a timed hold
+
+`analyzeSession` returns the same outer shape as for reps, with `holds` in place of `reps`, and `summary.kind` is `'hold'` (rep summaries have no `kind`; `getExercise(id).mode` also tells them apart):
+
+```js
+{
+  exerciseId, side, facing, cmPerPx, coverage, durationSec, warnings,
+  holds: [{ index, startT, endT, durationSec, score }],
+  summary: {
+    kind: 'hold',
+    score,                                   // 0–100, null when no hold was found
+    holdCount, totalHoldSec, longestHoldSec,
+    breakCount, breaks: [{ startT, endT, durationSec }],
+    checks: [{ id, label, cue, weight, unit,
+               status,                       // 'pass' (80%+ of the time) | 'fail' | 'unmeasured'
+               heldPct,                      // share of held time in tolerance, null when unmeasured
+               average }],                   // the measurement's average, null when unmeasured
+    drift: { firstThirdScore, lastThirdScore, change,
+             checks: [{ id, firstThirdPct, lastThirdPct }] },   // null when held for under 6 s
+    topFix,                                  // the failed check that cost the most, or null
+  },
+  timeline: [{ t, angle, holding, heldSec }],
+}
+```
+
+### What is left out, and why
+
+One camera sees angles in one plane, and the pose model has no spine, hand or pelvis detail. Left out because their key fault can't be seen that way: twisting moves (Russian twist, bicycle crunch, criss-cross, saw), moves toward or away from the camera (side kick, clam, leg circles, side lunge), moves about spinal shape (rolling like a ball, spine stretch), very small or fast ones (shrug, swimming), and the L-sit, which looks the same as sitting on the floor.
 
 ## Run it locally
 
@@ -150,11 +208,15 @@ The code is laid out so the mobile apps can reuse almost everything:
 npm test
 ```
 
-The suite drives the analysis with synthetic pose data (clean reps, partial range and partial lockout, two-way torso swing, elbow drift, fast lowering, setup and racking around the set, mirrored videos, shallow squats, forward lean, sagging/piked push-ups, uneven pull-ups, pull-ups from behind, tracking dropouts and glitches) and covers payload/response validation, the Claude handler (with a fake client, so no key or network is needed), video seeking and cancellation (with a fake video element), static-file path safety, rate limiting and HTTP error handling on Node and in the Cloudflare Worker (with a fake Durable Object namespace), the split pose model and its download progress, and that the Node server, `vercel.json`, `public/_headers` and `wrangler.jsonc` stay in step. CI runs it on every push and pull request (`.github/workflows/test.yml`).
+The suite drives the analysis with synthetic pose data (clean reps, partial range and partial lockout, two-way torso swing, elbow drift, fast lowering, setup and racking around the set, mirrored videos, shallow squats, forward lean, sagging/piked push-ups, uneven pull-ups, pull-ups from behind, tracking dropouts and glitches; for every exercise a clean set or hold, and for every pattern one fault per check) and covers payload/response validation, the Claude handler (with a fake client, so no key or network is needed), video seeking and cancellation (with a fake video element), static-file path safety, rate limiting and HTTP error handling on Node and in the Cloudflare Worker (with a fake Durable Object namespace), the split pose model and its download progress, and that the Node server, `vercel.json`, `public/_headers` and `wrangler.jsonc` stay in step. CI runs it on every push and pull request (`.github/workflows/test.yml`).
 
 ## Accuracy notes
 
-- Angles are measured in the camera plane. Film from the side (front/back for pull-ups) with the phone still at hip height. Facing left or right makes no difference.
+- Angles are measured in the camera plane by a single camera, so film from the angle the exercise asks for, with the phone still.
+- Beta thresholds haven't been tried on real footage. The least certain are those with a small range of motion (calf raise, crunch, swan, glute bridge, hip abduction).
+- Machines, benches, racks and plates can hide joints. A check whose joints are hidden is reported as "not measured"; if the counted joint is hidden, reps can be missed.
+- Lying positions are harder for the pose model than standing ones. Very fast moves are blurred by smoothing: use the best-quality model for them.
+- Facing left or right makes no difference.
 - Distances and speeds are scaled from your height using standard body proportions, about ±10%.
 - Scores are a consistency tool, not a medical assessment. Not medical advice; stop if anything hurts.
 

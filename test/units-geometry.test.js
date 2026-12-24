@@ -42,12 +42,12 @@ describe('geometry', () => {
 
 describe('exercises', () => {
   it('maps body sides to BlazePose indices', () => {
-    assert.deepEqual(sideIndices('left'), { shoulder: 11, elbow: 13, wrist: 15, hip: 23, knee: 25, ankle: 27 });
+    assert.deepEqual(sideIndices('left'), { shoulder: 11, elbow: 13, wrist: 15, hip: 23, knee: 25, ankle: 27, toe: 31 });
     assert.equal(sideIndices('right').knee, 26);
   });
 
-  it('lists the four exercises', () => {
-    assert.deepEqual(EXERCISE_IDS, ['curl', 'squat', 'pushup', 'pullup']);
+  it('still lists the original four exercises', () => {
+    for (const id of ['curl', 'squat', 'pushup', 'pullup']) assert.ok(EXERCISE_IDS.includes(id), id);
   });
 });
 

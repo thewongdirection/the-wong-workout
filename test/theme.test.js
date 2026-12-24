@@ -102,7 +102,9 @@ describe('page markup and styles', () => {
   it('uses only tokens that exist, so removed ones (--band, --sel, --card) stay gone', async () => {
     const { tokens } = await readStyles();
     const defined = new Set([...tokens.matchAll(/(--[\w-]+):/g)].map((m) => m[1]));
-    const scripts = (await readdir(path.join(PUBLIC, 'js'))).map((f) => `js/${f}`);
+    const scripts = (await readdir(path.join(PUBLIC, 'js'), { recursive: true }))
+      .filter((f) => f.endsWith('.js'))
+      .map((f) => `js/${f}`);
     for (const file of ['index.html', 'styles.css', ...scripts]) {
       const text = await read(file);
       for (const [, name] of text.matchAll(/var\(\s*(--[\w-]+)/g)) assert.ok(defined.has(name), `${file}: ${name}`);
