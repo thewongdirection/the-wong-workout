@@ -31,7 +31,9 @@ video ──► MediaPipe Pose (in browser) ──► 33 landmarks / frame
 | `server/coach-handler.js` | Validates input, calls the Claude API (`claude-opus-5-5`, structured JSON output, server-side refusal fallback on models that support it), and validates the reply. |
 | `server/http-shared.js` | The platform-neutral `/api/coach` logic shared by every host: security headers, body-size limit, CORS, client-address keys, status codes and error bodies. |
 | `server/server.js`, `server/http.js` | Zero-dependency static server + API endpoint with a CSP, body-size limit, a per-client rate limit and a global one. |
-| `cloudflare/worker.js`, `wrangler.jsonc` | The Cloudflare Worker: serves `public/` as static assets and handles `/api/coach`, rate limited with Cloudflare's rate-limiting bindings. |
+| `server/rate-limit.js` | The in-memory rate limiter (per client and global) and its settings, shared by every host. |
+| `cloudflare/index.js`, `cloudflare/worker.js`, `wrangler.jsonc` | The Cloudflare Worker: serves `public/` as static assets and handles `/api/coach`. |
+| `cloudflare/rate-limiter-object.js` | The Durable Object that counts coach requests for the whole Worker. |
 | `public/_headers` | Security and cache headers for static files on Cloudflare (the same as the Node server and `vercel.json`; a test keeps them in step). |
 | `api/coach.js`, `vercel.json` | The same endpoint as a Vercel serverless function, and Vercel's build and headers. |
 | `scripts/vendor.mjs` | Copies the MediaPipe runtime and the Archivo fonts from `node_modules`, downloads the pinned pose models (SHA-256 verified) into `public/vendor/` as the parts `models.js` lists, and fails if any file in `public/` is over 25 MiB. |
@@ -57,12 +59,12 @@ Grading works without a key; only the **Coach me** button needs one.
 | `COACH_MODEL` | `claude-opus-5-5` | Model used for coaching. |
 | `COACH_EFFORT` | `low` | `low`, `medium`, `high`, `xhigh` or `max`. |
 | `COACH_RATE_LIMIT_PER_MIN` | `10` | Coach requests per minute per client (per IPv4 address, or per IPv6 /64). |
-| `COACH_GLOBAL_LIMIT_PER_MIN` | `60` | Coach requests per minute across all clients, per server instance. Bounds Claude spend. |
+| `COACH_GLOBAL_LIMIT_PER_MIN` | `60` | Coach requests per minute across all clients: per server instance on Node and Vercel, in total on Cloudflare. Bounds Claude spend. |
 | `PORT` / `HOST` | `3000` / `127.0.0.1` | Where the local server listens. |
 | `TRUST_PROXY` | unset | Set to `1` only behind a reverse proxy that appends the client address to `X-Forwarded-For` (the last entry is used). |
 | `ALLOWED_ORIGINS` | unset | Comma-separated origins allowed to call `/api/coach` cross-origin, e.g. a future mobile app (`capacitor://localhost,https://localhost`). Leave unset for the website. |
 
-On Cloudflare, `ANTHROPIC_API_KEY`, `COACH_MODEL`, `COACH_EFFORT` and `ALLOWED_ORIGINS` work the same way; the rate limits are set in `wrangler.jsonc` instead (see below), and `PORT`, `HOST` and `TRUST_PROXY` do not apply.
+On Cloudflare, `ANTHROPIC_API_KEY`, `COACH_MODEL`, `COACH_EFFORT`, `ALLOWED_ORIGINS` and the two rate limits work the same way; `PORT`, `HOST` and `TRUST_PROXY` do not apply.
 
 ## Deploy to Cloudflare (free, recommended)
 
@@ -81,7 +83,7 @@ The app runs as one Cloudflare Worker on the free Workers plan: the Worker answe
    Cloudflare installs the dependencies before the build command, and that install already runs `npm run vendor`; running it again as the build command is quick (everything is cached) and makes sure the pose models are in `public/vendor/` before deploying.
 4. Select **Save and Deploy**. When it finishes, the app is live at `https://the-wong-workout.<your-subdomain>.workers.dev`. Grading works now; coaching needs the key:
 5. Open the Worker → **Settings** → **Variables and Secrets** → **Add**. Choose type **Secret** (not Text), name `ANTHROPIC_API_KEY`, paste your key from [console.anthropic.com](https://console.anthropic.com), and select **Deploy**.
-6. Optional, same place: `COACH_MODEL`, `COACH_EFFORT` and `ALLOWED_ORIGINS` (type Text is fine; they are not secret). `wrangler.jsonc` sets `keep_vars`, so later deploys keep them.
+6. Optional, same place: `COACH_MODEL`, `COACH_EFFORT`, `ALLOWED_ORIGINS`, `COACH_RATE_LIMIT_PER_MIN` and `COACH_GLOBAL_LIMIT_PER_MIN` (type Text is fine; they are not secret). `wrangler.jsonc` sets `keep_vars`, so later deploys keep them.
 7. Set a monthly spend limit on your Anthropic account.
 
 Every push to the production branch now builds and deploys. Do not put the key in `wrangler.jsonc`, `.env` or a build variable: build variables are visible to the build, not to the running Worker.
@@ -100,8 +102,10 @@ npx wrangler secret put ANTHROPIC_API_KEY   # paste the key when asked
 
 ### Limits on Cloudflare
 
-- Two rate-limiting bindings in `wrangler.jsonc` protect your Claude budget: 10 coach requests per minute per client (per IPv4 address, or per IPv6 /64, from `CF-Connecting-IP`) and 60 per minute in total. Cloudflare applies these per location and approximately, so treat them as abuse protection, not an exact cap; your Anthropic spend limit is the hard cap. To change them, edit `limit` in `wrangler.jsonc` and redeploy.
-- Free plan limits (checked in December 2026 against Cloudflare's docs; check [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) and [pricing](https://developers.cloudflare.com/workers/platform/pricing/) for current values): 100,000 Worker requests a day (requests for static files are free and unlimited, and only `/api/coach` and requests for missing files run the Worker), 10 ms CPU time per request (the coach call mostly waits on Claude, which does not count as CPU time), 50 outbound requests per request, 20,000 static files of up to 25 MiB each, and for Workers Builds 3,000 build minutes a month with a 20-minute timeout. Cloudflare's docs do not say which plans include the rate-limiting binding; if a deploy rejects it, check its current availability.
+- A Durable Object protects your Claude budget: 10 coach requests per minute per client (per IPv4 address, or per IPv6 /64, from `CF-Connecting-IP`) and 60 per minute in total, counted in one place for all Cloudflare locations. Change them with the `COACH_RATE_LIMIT_PER_MIN` and `COACH_GLOBAL_LIMIT_PER_MIN` variables. If the object is unavailable, coaching answers 503 rather than running without limits.
+- The minutes are fixed windows, so a burst either side of a window's end can briefly reach twice the limit, and the counts (kept in memory) restart when you deploy or Cloudflare restarts the object. Your Anthropic spend limit is the hard cap.
+- Deploy the Durable Object with `npx wrangler deploy`; `wrangler versions upload` (which Workers Builds uses for non-production branches by default) cannot apply its migration, so a preview build may fail until the production branch has been deployed once.
+- Free plan limits (checked in December 2026 against Cloudflare's docs; check [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) and [pricing](https://developers.cloudflare.com/workers/platform/pricing/) for current values): 100,000 Worker requests a day (requests for static files are free and unlimited, and only `/api/coach` and requests for missing files run the Worker), 10 ms CPU time per request (the coach call mostly waits on Claude, which does not count as CPU time), 50 outbound requests per request, 20,000 static files of up to 25 MiB each, and for Workers Builds 3,000 build minutes a month with a 20-minute timeout. The rate limiter also uses the free [Durable Objects allowance](https://developers.cloudflare.com/durable-objects/platform/pricing/): 100,000 requests and 13,000 GB-s a day; the single object cannot exceed the GB-s even if it runs all day.
 
 ## Deploy to Vercel
 
@@ -129,7 +133,7 @@ The code is laid out so the mobile apps can reuse almost everything:
 npm test
 ```
 
-The suite drives the analysis with synthetic pose data (clean reps, partial range and partial lockout, two-way torso swing, elbow drift, fast lowering, setup and racking around the set, mirrored videos, shallow squats, forward lean, sagging/piked push-ups, uneven pull-ups, pull-ups from behind, tracking dropouts and glitches) and covers payload/response validation, the Claude handler (with a fake client, so no key or network is needed), video seeking and cancellation (with a fake video element), static-file path safety, rate limiting and HTTP error handling on Node and in the Cloudflare Worker (with fake bindings), the split pose model and its download progress, and that the Node server, `vercel.json`, `public/_headers` and `wrangler.jsonc` stay in step. CI runs it on every push and pull request (`.github/workflows/test.yml`).
+The suite drives the analysis with synthetic pose data (clean reps, partial range and partial lockout, two-way torso swing, elbow drift, fast lowering, setup and racking around the set, mirrored videos, shallow squats, forward lean, sagging/piked push-ups, uneven pull-ups, pull-ups from behind, tracking dropouts and glitches) and covers payload/response validation, the Claude handler (with a fake client, so no key or network is needed), video seeking and cancellation (with a fake video element), static-file path safety, rate limiting and HTTP error handling on Node and in the Cloudflare Worker (with a fake Durable Object namespace), the split pose model and its download progress, and that the Node server, `vercel.json`, `public/_headers` and `wrangler.jsonc` stay in step. CI runs it on every push and pull request (`.github/workflows/test.yml`).
 
 ## Accuracy notes
 

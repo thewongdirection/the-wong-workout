@@ -9,7 +9,7 @@ Steps 1–5 of phase 1 are done: the project lives in this repository, renamed t
 
 - Browser app: MediaPipe pose tracking, rep counting, per-rep form checks and scores for curl, squat, push-up and pull-up; skeleton overlay; "Save graded video". Fonts, pose model and runtime are self-hosted, so the page loads nothing from third parties.
 - `/api/coach`: validates a numbers-only payload, calls Claude (`claude-opus-5-5`, structured JSON output), validates the reply. Runs as a Cloudflare Worker (default host), a Node server or a Vercel function, with a per-client and a global rate limit; the endpoint logic is shared (`server/http-shared.js`).
-- Cloudflare hosting: `wrangler.jsonc` + `cloudflare/worker.js` (Worker with static assets, free plan); rate limits use Cloudflare's rate-limiting bindings; `public/_headers` carries the same headers as the other hosts. The 30 MB heavy pose model is stored as two parts (each under Cloudflare's 25 MiB file limit) and joined in the browser, the same on every host.
+- Cloudflare hosting: `wrangler.jsonc` + `cloudflare/worker.js` (Worker with static assets, free plan); rate limits are counted by one Durable Object (`cloudflare/rate-limiter-object.js`); `public/_headers` carries the same headers as the other hosts. The 30 MB heavy pose model is stored as two parts (each under Cloudflare's 25 MiB file limit) and joined in the browser, the same on every host.
 - Web app manifest and icons, CORS allowlist and configurable API URL (groundwork for mobile).
 - The independent code and security review has been applied: every confirmed finding is fixed, each with a regression test.
 - CI (GitHub Actions) runs `npm ci` and `npm test` on pushes and pull requests.
@@ -49,7 +49,7 @@ Exit: a public URL that grades a video and returns Claude coaching.
 ## Phase 2: harden before sharing widely
 
 1. **Calibrate on real footage.** Collect 2–3 clips per exercise (good and deliberately bad form). Adjust thresholds in `public/js/exercises.js`; add each clip's landmark trace as a test fixture.
-2. **Protect the Claude budget.** Partly done on Cloudflare: the Worker uses Cloudflare's rate-limiting bindings (10/min per client, 60/min overall), shared across instances but applied per Cloudflare location and approximate. Still to do: a daily request cap. On Vercel and the Node server the limits remain per instance.
+2. **Protect the Claude budget.** Partly done on Cloudflare: one Durable Object counts every coach request (10/min per client, 60/min overall) across all locations, and coaching is refused if it is unavailable. Still to do: a daily request cap. On Vercel and the Node server the limits remain per instance.
 3. **Offline and repeat-visit speed.** A service worker that caches the app shell and the pose models (the 30 MB heavy model is two files).
 4. **Privacy page.** State plainly what stays on the device and what is sent to Claude.
 5. **More exercises**, if wanted: each is one entry in `exercises.js` plus tests.

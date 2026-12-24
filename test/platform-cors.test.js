@@ -4,7 +4,7 @@ import { coachUrl, requestCoaching, saveFile } from '../public/js/platform.js';
 import { recordAnnotatedVideo } from '../public/js/recorder.js';
 import { createCoachEndpoint } from '../server/http.js';
 import { corsHeaders, parseOrigins } from '../server/http-shared.js';
-import { createRateLimiter } from '../server/rate-limit.js';
+import { createCoachLimiter } from '../server/rate-limit.js';
 import { createServer } from '../server/server.js';
 
 const coaching = { headline: 'Nice set', strengths: [], fixes: [{ issue: 'a', cue: 'b', drill: 'c' }], nextSession: 'x' };
@@ -96,7 +96,7 @@ describe('CORS', () => {
     before(async () => {
       const coachEndpoint = createCoachEndpoint({
         handleCoach: async () => ({ status: 200, body: { coaching } }),
-        allow: createRateLimiter({ max: 100 }),
+        checkLimit: createCoachLimiter({ clientMax: 100 }),
         allowedOrigins: allowed,
         logger: { error() {} },
       });

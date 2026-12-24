@@ -7,7 +7,7 @@ import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { clientKey, createCoachEndpoint } from '../server/http.js';
 import { addressKey } from '../server/http-shared.js';
-import { createRateLimiter } from '../server/rate-limit.js';
+import { coachLimitsFromEnv, createCoachLimiter, createRateLimiter } from '../server/rate-limit.js';
 import { createServer, resolveStaticPath } from '../server/server.js';
 
 function rawRequest(port, text) {
@@ -67,6 +67,50 @@ describe('rate limiter', () => {
   });
 });
 
+describe('coach limiter (shared by the Node server and the Cloudflare Durable Object)', () => {
+  const allowed = { allowed: true };
+  const refused = (reason) => ({ allowed: false, reason });
+
+  it('defaults to 10 a minute per client and 60 overall', () => {
+    const check = createCoachLimiter();
+    for (let i = 0; i < 10; i++) assert.deepEqual(check('a', i), allowed);
+    assert.deepEqual(check('a', 10), refused('client'));
+    for (let i = 0; i < 50; i++) assert.deepEqual(check(`other-${i}`, 11), allowed);
+    assert.deepEqual(check('one-more', 12), refused('global'));
+  });
+
+  it('does not count a request its client limit refuses towards the global limit', () => {
+    const check = createCoachLimiter({ clientMax: 1, globalMax: 2 });
+    assert.deepEqual(check('a', 0), allowed);
+    for (let i = 0; i < 5; i++) assert.deepEqual(check('a', 1), refused('client'));
+    assert.deepEqual(check('b', 2), allowed);
+    assert.deepEqual(check('c', 3), refused('global'));
+  });
+
+  it('starts both limits again when their window ends', () => {
+    const check = createCoachLimiter({ clientMax: 1, globalMax: 1 });
+    assert.deepEqual(check('a', 0), allowed);
+    assert.deepEqual(check('a', 59_999), refused('client'));
+    assert.deepEqual(check('b', 59_999), refused('global'));
+    assert.deepEqual(check('a', 60_000), allowed);
+  });
+
+  it('caps tracked clients by dropping the oldest, without losing the global count', () => {
+    const check = createCoachLimiter({ clientMax: 1, globalMax: 4, maxClients: 2 });
+    for (const key of ['a', 'b', 'c']) assert.deepEqual(check(key, 0), allowed); // 'c' evicts 'a'
+    assert.deepEqual(check('c', 1), refused('client'));
+    assert.deepEqual(check('a', 2), allowed); // forgotten, but still counted globally
+    assert.deepEqual(check('d', 3), refused('global'));
+  });
+
+  it('reads the limits from env, ignoring values that are not positive integers', () => {
+    assert.deepEqual(coachLimitsFromEnv({ COACH_RATE_LIMIT_PER_MIN: '3', COACH_GLOBAL_LIMIT_PER_MIN: '7' }), { clientMax: 3, globalMax: 7 });
+    for (const bad of [undefined, '', '0', '-1', '1.5', 'lots']) {
+      assert.deepEqual(coachLimitsFromEnv({ COACH_RATE_LIMIT_PER_MIN: bad, COACH_GLOBAL_LIMIT_PER_MIN: bad }), { clientMax: 10, globalMax: 60 });
+    }
+  });
+});
+
 describe('clientKey', () => {
   const req = (xff, remoteAddress = '9.9.9.9') => ({ headers: { 'x-forwarded-for': xff }, socket: { remoteAddress } });
   it('ignores X-Forwarded-For unless trusted', () => assert.equal(clientKey(req('1.2.3.4, 10.0.0.1'), false), '9.9.9.9'));
@@ -113,7 +157,7 @@ describe('HTTP server', () => {
   before(async () => {
     const coachEndpoint = createCoachEndpoint({
       handleCoach: async (body) => (seen.push(body), { status: 200, body: { coaching: { ok: true } } }),
-      allow: createRateLimiter({ max: 6 }),
+      checkLimit: createCoachLimiter({ clientMax: 6 }),
       logger: { error() {} },
     });
     server = createServer({ coachEndpoint });
@@ -200,7 +244,6 @@ describe('rate limits', () => {
     process.env.COACH_GLOBAL_LIMIT_PER_MIN = '3';
     const coachEndpoint = createCoachEndpoint({
       handleCoach: async () => ({ status: 200, body: { coaching: {} } }),
-      allow: createRateLimiter({ max: 100 }),
       trustProxy: true,
       logger: { error() {} },
     });

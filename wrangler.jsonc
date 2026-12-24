@@ -1,10 +1,10 @@
-// Cloudflare Workers configuration (free plan: Worker + static assets + rate limiting).
+// Cloudflare Workers configuration (free plan: Worker + static assets + a Durable Object).
 // Deploy steps are in README.md ("Deploy to Cloudflare"). No account ids or secrets here:
 // set ANTHROPIC_API_KEY as a secret in the dashboard or with `npx wrangler secret put`.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "the-wong-workout",
-  "main": "cloudflare/worker.js",
+  "main": "cloudflare/index.js",
   "compatibility_date": "2026-11-20",
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
@@ -15,13 +15,14 @@
     // The coach API always reaches the Worker; everything else is served as an asset first.
     "run_worker_first": ["/api/*"]
   },
-  // Keep COACH_MODEL, COACH_EFFORT and ALLOWED_ORIGINS set in the dashboard across deploys.
+  // Keep the variables set in the dashboard (COACH_MODEL, COACH_EFFORT, ALLOWED_ORIGINS,
+  // COACH_RATE_LIMIT_PER_MIN, COACH_GLOBAL_LIMIT_PER_MIN) across deploys.
   "keep_vars": true,
-  // Coach requests per minute, as on the Node server (COACH_RATE_LIMIT_PER_MIN /
-  // COACH_GLOBAL_LIMIT_PER_MIN there). Cloudflare applies them per location.
-  // namespace_id is any number unique to this binding within the account, not an account id.
-  "ratelimits": [
-    { "name": "COACH_CLIENT_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
-    { "name": "COACH_GLOBAL_LIMITER", "namespace_id": "1002", "simple": { "limit": 60, "period": 60 } }
-  ]
+  // Counts coach requests against the rate limits. Without it the coach API answers 503.
+  "durable_objects": {
+    "bindings": [{ "name": "COACH_RATE_LIMITER", "class_name": "CoachRateLimiter" }]
+  },
+  // The free plan only allows SQLite-backed Durable Objects (this one stores nothing).
+  // Applied migrations must not be edited; add a new tag to rename or delete the class.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CoachRateLimiter"] }]
 }
