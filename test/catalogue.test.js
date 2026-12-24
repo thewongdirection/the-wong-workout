@@ -32,6 +32,8 @@ describe('catalogue definitions', () => {
       if (e.mode === 'reps') {
         assert.ok(e.count.flexed < e.count.extended);
         assert.equal(typeof e.concentricFirst, 'boolean');
+        assert.ok([['up', 'down'], ['down', 'up'], ['in', 'out'], ['out', 'in']].some((p) => p.join() === e.phases.join()), e.phases.join());
+        if (e.phases[1] !== 'down') assert.ok(e.checks.every((c) => !/lowering|descent/i.test(c.label) && !/\blower/i.test(c.cue)), 'nothing is lowered on the return');
       } else {
         const measured = Object.keys(e.metrics);
         for (const { metric, min, max } of [...e.position, ...e.checks]) assert.ok(measured.includes(metric) && min < max, metric);

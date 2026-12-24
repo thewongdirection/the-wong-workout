@@ -43,11 +43,12 @@ export function describeResults(analysis, exercise, heightCm) {
 
 // ---------- reps ----------
 function describeReps({ summary, reps }, exercise, heightCm) {
+  const [effort, back] = exercise.phases;
   const { avgTravelCm, avgPeakSpeedCmS } = summary; // null when they could not be measured
   return {
     stats: [
       ['Reps', String(summary.repCount)],
-      ['Lift / lower', `${fmt(summary.avgConcentricSec, 's', 1)} / ${fmt(summary.avgEccentricSec, 's', 1)}`],
+      [`${effort[0].toUpperCase()}${effort.slice(1)} / ${back}`, `${fmt(summary.avgConcentricSec, 's', 1)} / ${fmt(summary.avgEccentricSec, 's', 1)}`],
       ...(avgTravelCm === null ? [] : [['Travel per rep', fmt(avgTravelCm, ' cm')]]),
       ...(avgPeakSpeedCmS === null ? [] : [['Peak speed', fmt(avgPeakSpeedCmS / 100, ' m/s', 2)]]),
     ],
@@ -56,7 +57,7 @@ function describeReps({ summary, reps }, exercise, heightCm) {
     trend: null,
     parts: reps.map((r) => ({
       name: `Rep ${r.index}`,
-      detail: `${fmt(r.concentricSec, 's', 1)} up · ${fmt(r.eccentricSec, 's', 1)} down · ${exercise.primaryLabel.toLowerCase()} ${fmt(r.minPrimary, '°')}–${fmt(r.maxPrimary, '°')}`,
+      detail: `${fmt(r.concentricSec, 's', 1)} ${effort} · ${fmt(r.eccentricSec, 's', 1)} ${back} · ${exercise.primaryLabel.toLowerCase()} ${fmt(r.minPrimary, '°')}–${fmt(r.maxPrimary, '°')}`,
       startT: r.startT,
       score: r.score,
       tags: repTags(r.checks),

@@ -227,21 +227,22 @@ const checkLines = (payload, exercise, result) =>
   });
 
 function repLines(payload, exercise) {
+  const [effort, back] = exercise.phases;
   const label = (id) => exercise.checks.find((c) => c.id === id).label;
   return [
     `Reps counted: ${payload.repCount}`,
     `Set form score: ${fmt(payload.score, '/100')}`,
-    `Average lifting phase: ${fmt(payload.avgConcentricSec, ' s')}; average lowering phase: ${fmt(payload.avgEccentricSec, ' s')}`,
+    `Average effort phase (${effort}): ${fmt(payload.avgConcentricSec, ' s')}; average return phase (${back}): ${fmt(payload.avgEccentricSec, ' s')}`,
     `Average range of travel: ${fmt(payload.avgTravelCm, ' cm')}; average peak speed: ${fmt(payload.avgPeakSpeedCmS, ' cm/s')} (estimated, ±10%)`,
     '',
     'Form checks (reps passed / reps where it could be measured, and what each check looks for):',
     ...checkLines(payload, exercise, (c) => (c.total ? `${c.passed}/${c.total}` : NOT_VISIBLE)),
     '',
-    `Per rep (score, failed checks, lift/lower seconds, ${exercise.primaryLabel.toLowerCase()} angle range):`,
+    `Per rep (score, failed checks, effort/return seconds, ${exercise.primaryLabel.toLowerCase()} angle range):`,
     ...payload.reps.map(
       (r) =>
         `- Rep ${r.index}: ${r.score}/100; failed: ${r.failed.length ? r.failed.map(label).join(', ') : 'none'}; ` +
-        `${fmt(r.concentricSec, 's')} up / ${fmt(r.eccentricSec, 's')} down; ${fmt(r.minAngle, '°')}–${fmt(r.maxAngle, '°')}`,
+        `${fmt(r.concentricSec, 's')} ${effort} / ${fmt(r.eccentricSec, 's')} ${back}; ${fmt(r.minAngle, '°')}–${fmt(r.maxAngle, '°')}`,
     ),
   ];
 }

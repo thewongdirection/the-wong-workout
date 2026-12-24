@@ -115,7 +115,7 @@ export const pulldown = pattern({ extension: 150, lowerSec: 1 }, (o) => ({
     chinTo(0, { id: 'bar_to_chin', label: 'Bar below chin', weight: 35, cue: 'Pull the bar down past your chin, toward your upper chest.' }),
     C.opensTo(o.extension, { id: 'full_extension', label: 'Full stretch', weight: 25, cue: 'Let your arms straighten fully at the top.' }),
     evenPull(20),
-    C.controlledLowering(o.lowerSec, { label: 'Controlled return', weight: 20, cue: 'Take at least one second to let the bar back up.' }),
+    C.controlledReturn(o.lowerSec, { weight: 20, cue: 'Take at least one second to let the bar back up.' }),
   ],
 }));
 
@@ -127,7 +127,7 @@ export const row = pattern({ extension: 150, squeeze: 95, swing: 15, lowerSec: 0
   ...rowBase,
   movement: 'row',
   metrics: { torso: M.torsoLean },
-  checks: [rowSqueeze(o.squeeze, 30), armsLong(o.extension, 20), C.noSwing(o.swing, { weight: 30 }), C.controlledLowering(o.lowerSec, { weight: 20 })],
+  checks: [rowSqueeze(o.squeeze, 30), armsLong(o.extension, 20), C.noSwing(o.swing, { weight: 30 }), C.controlledReturn(o.lowerSec, { weight: 20 })],
 }));
 
 export const invertedRow = pattern({ extension: 150, squeeze: 90, sag: 0.08, pike: 0.1, lowerSec: 0.8 }, (o) => ({
@@ -180,7 +180,7 @@ export const elbowExtension = pattern({ startsFlexed: false, arm: 'up', lockout:
     C.lockout(o.lockout, { weight: 30, cue: 'Straighten your arms fully and squeeze your triceps.' }),
     C.closesTo(o.bend, { id: 'full_bend', label: 'Full bend', weight: 25, cue: 'Bend your elbows to at least 90° on every rep.' }),
     C.staysStill('upperArm', o.elbowDrift, { id: 'elbow_pinned', label: 'Upper arm still', weight: 25, cue: 'Keep your upper arms still; only your forearms should move.' }),
-    C.controlledLowering(o.lowerSec, { weight: 20 }),
+    C.controlledReturn(o.lowerSec, { weight: 20 }),
   ],
 }));
 

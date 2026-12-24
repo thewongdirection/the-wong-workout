@@ -10,6 +10,7 @@
 //   aliases   optional: other names to find it by
 //   equipment optional: what it needs beyond the body
 //   lying     optional: done lying down, which the pose model finds harder
+//   phases    optional: what the effort and the return look like; ['up', 'down'] unless given
 //   alternating  optional: left and right take turns, and one rep is a full left-right cycle
 //   maturity  'beta' unless given: thresholds reasoned from biomechanics, not yet tuned
 //             on real footage. 'calibrated' marks the original four.
@@ -55,8 +56,8 @@ export const CATALOGUE = [
       { id: 'invertedrow', name: 'Inverted row', pattern: 'invertedRow', equipment: 'bar', aliases: ['australian pull-up', 'bodyweight row', 'TRX row'], setup: 'Film from the side at bar height, with your hands and feet in frame.' },
       { id: 'bentoverrow', name: 'Bent-over row', pattern: 'row', equipment: 'barbell', aliases: ['barbell row', 'BOR', 'pendlay row', 't-bar row'], setup: 'Film from the side, with your hips, shoulders and hands in frame.' },
       { id: 'singlearmrow', name: 'Single-arm dumbbell row', pattern: 'row', equipment: 'dumbbell', aliases: ['one-arm row', 'dumbbell row', 'db row'], setup: NEAR_ARM },
-      { id: 'seatedcablerow', name: 'Seated cable row', pattern: 'row', equipment: 'cable machine', aliases: ['cable row', 'low row'], setup: 'Film from the side, with your hips, shoulders and hands in frame.' },
-      { id: 'latpulldown', name: 'Lat pulldown', pattern: 'pulldown', equipment: 'cable machine', aliases: ['pulldown', 'lat pull'], setup: 'Film straight from behind or in front, with your head and the bar in frame.' },
+      { id: 'seatedcablerow', name: 'Seated cable row', pattern: 'row', phases: ['in', 'out'], equipment: 'cable machine', aliases: ['cable row', 'low row'], setup: 'Film from the side, with your hips, shoulders and hands in frame.' },
+      { id: 'latpulldown', name: 'Lat pulldown', pattern: 'pulldown', phases: ['down', 'up'], equipment: 'cable machine', aliases: ['pulldown', 'lat pull'], setup: 'Film straight from behind or in front, with your head and the bar in frame.' },
       { id: 'uprightrow', name: 'Upright row', pattern: 'lateralRaise', options: { height: 70 }, equipment: 'barbell or dumbbells', setup: 'Film straight from the front, from your hips to above your head.' },
     ] },
     { id: 'arms', name: 'Arms', keywords: ['biceps', 'triceps'], exercises: [
@@ -64,9 +65,9 @@ export const CATALOGUE = [
       { id: 'hammercurl', name: 'Hammer curl', pattern: 'curl', equipment: 'dumbbells', aliases: ['neutral-grip curl'], setup: NEAR_ARM },
       { id: 'preachercurl', name: 'Preacher curl', pattern: 'curl', options: { extension: 145 }, equipment: 'preacher bench', aliases: ['scott curl'], setup: 'Film from the side at bench height, with your near arm and hip in frame.' },
       { id: 'overheadtricepextension', name: 'Overhead tricep extension', pattern: 'elbowExtension', options: { bend: 85 }, equipment: 'dumbbell or cable', aliases: ['overhead extension', 'french press', 'triceps extension'], setup: PRESS_SIDE },
-      { id: 'triceppushdown', name: 'Tricep pushdown', pattern: 'elbowExtension', options: { arm: 'down', startsFlexed: true, bend: 95 }, equipment: 'cable machine', aliases: ['rope pushdown', 'cable pushdown', 'triceps pressdown'], setup: NEAR_ARM },
+      { id: 'triceppushdown', name: 'Tricep pushdown', pattern: 'elbowExtension', phases: ['down', 'up'], options: { arm: 'down', startsFlexed: true, bend: 95 }, equipment: 'cable machine', aliases: ['rope pushdown', 'cable pushdown', 'triceps pressdown'], setup: NEAR_ARM },
       { id: 'skullcrusher', name: 'Skull crusher', pattern: 'elbowExtension', equipment: 'barbell or dumbbells', aliases: ['skullcrusher', 'lying tricep extension'], setup: BENCH_SIDE },
-      { id: 'tricepkickback', name: 'Tricep kickback', pattern: 'elbowExtension', options: { arm: 'down', startsFlexed: true, bend: 105 }, equipment: 'dumbbells', aliases: ['triceps kickback'], setup: NEAR_ARM },
+      { id: 'tricepkickback', name: 'Tricep kickback', pattern: 'elbowExtension', phases: ['out', 'in'], options: { arm: 'down', startsFlexed: true, bend: 105 }, equipment: 'dumbbells', aliases: ['triceps kickback'], setup: NEAR_ARM },
     ] },
     { id: 'shoulders', name: 'Shoulders', exercises: [
       { id: 'lateralraise', name: 'Lateral raise', pattern: 'lateralRaise', equipment: 'dumbbells', aliases: ['side raise', 'lat raise', 'side lateral raise'], setup: ARMS_FRONT },
@@ -90,7 +91,7 @@ export const CATALOGUE = [
       { id: 'reverselunge', name: 'Reverse lunge', pattern: 'lunge', aliases: ['backward lunge', 'step-back lunge'], setup: 'Film from the side with your front (standing) leg nearest the camera; do one leg per video.' },
       { id: 'stepup', name: 'Step-up', pattern: 'stepUp', equipment: 'box', aliases: ['box step-up'], setup: 'Film from the side with your working leg nearest the camera, and keep that foot on the step for the whole set.' },
       { id: 'pistolsquat', name: 'Pistol squat', pattern: 'squat', options: { lean: 60 }, aliases: ['single-leg squat', 'one-leg squat'], setup: NEAR_LEG },
-      { id: 'legpress', name: 'Leg press', pattern: 'legPress', equipment: 'machine', setup: 'Film from the side, with your near hip, knee and foot clear of the machine frame.' },
+      { id: 'legpress', name: 'Leg press', pattern: 'legPress', phases: ['out', 'in'], equipment: 'machine', setup: 'Film from the side, with your near hip, knee and foot clear of the machine frame.' },
       { id: 'hacksquat', name: 'Hack squat', pattern: 'legPress', options: { depth: 95 }, equipment: 'machine', aliases: ['machine squat'], setup: 'Film from the side, with your near hip, knee and foot clear of the machine frame.' },
       { id: 'legextension', name: 'Leg extension', pattern: 'legExtension', equipment: 'machine', aliases: ['knee extension', 'quad extension'], setup: 'Film from the side, with your near hip, knee and foot clear of the machine frame.' },
     ] },
@@ -108,7 +109,7 @@ export const CATALOGUE = [
       { id: 'donkeykick', name: 'Donkey kick', pattern: 'legReach', aliases: ['glute kickback', 'quadruped hip extension'], setup: 'On hands and knees, film from the side with your working leg nearest the camera.' },
       { id: 'hipabduction', name: 'Standing hip abduction', pattern: 'legAbduction', aliases: ['standing side leg raise', 'standing leg lift'], setup: 'Film straight from the front, with your hips and both feet in frame.' },
       { id: 'lyinglegcurl', name: 'Lying leg curl', pattern: 'legCurl', equipment: 'machine', aliases: ['hamstring curl', 'prone leg curl'], setup: 'Film from the side at bench height, with your near hip, knee and foot in frame.' },
-      { id: 'seatedlegcurl', name: 'Seated leg curl', pattern: 'legCurl', options: { squeeze: 95 }, equipment: 'machine', aliases: ['seated hamstring curl'], setup: 'Film from the side, with your near hip, knee and foot clear of the machine frame.' },
+      { id: 'seatedlegcurl', name: 'Seated leg curl', pattern: 'legCurl', phases: ['down', 'up'], options: { squeeze: 95 }, equipment: 'machine', aliases: ['seated hamstring curl'], setup: 'Film from the side, with your near hip, knee and foot clear of the machine frame.' },
     ] },
     { id: 'calves', name: 'Calves', exercises: [
       { id: 'calfraise', name: 'Standing calf raise', pattern: 'calfRaise', aliases: ['heel raise', 'single-leg calf raise'], setup: 'Film from the side near floor level and close enough to see your whole foot, ankle and knee clearly.' },
@@ -125,7 +126,7 @@ export const CATALOGUE = [
       { id: 'crunch', name: 'Crunch', pattern: 'trunkRaise', options: { height: 18, flat: 8, count: { extended: 14, flexed: 10 }, heightCue: 'Curl your shoulder blades clear of the floor.' }, lying: true, aliases: ['ab crunch', 'curl-up'], setup: 'Film from the side with the camera level and at floor height, with your knees, hips and shoulders in frame.' },
       { id: 'lyinglegraise', name: 'Lying leg raise', pattern: 'legRaise', lying: true, aliases: ['leg lift', 'double leg lift'], setup: FLOOR_SIDE },
       { id: 'vup', name: 'V-up', pattern: 'vUp', lying: true, aliases: ['jackknife', 'v sit-up'], setup: FLOOR_SIDE },
-      { id: 'mountainclimber', name: 'Mountain climber', pattern: 'mountainClimber', alternating: true, setup: `${PUSHUP_SIDE} ${NEAR_CYCLE}` },
+      { id: 'mountainclimber', name: 'Mountain climber', pattern: 'mountainClimber', phases: ['in', 'out'], alternating: true, setup: `${PUSHUP_SIDE} ${NEAR_CYCLE}` },
     ] },
     { id: 'hanging', name: 'Hanging', exercises: [
       { id: 'hangingkneeraise', name: 'Hanging knee raise', pattern: 'hangingRaise', options: { straightLegs: false, heightCue: 'Raise your knees above hip height.' }, equipment: 'pull-up bar', aliases: ['captain’s chair knee raise'], setup: HANG_SIDE },
@@ -152,11 +153,11 @@ export const CATALOGUE = [
   { id: 'pilates', name: 'Pilates', groups: [
     { id: 'matcore', name: 'Core & flexion', keywords: ['abs'], exercises: [
       { id: 'rollup', name: 'Roll-up', pattern: 'rollUp', lying: true, setup: FLOOR_SIDE },
-      { id: 'singlelegstretch', name: 'Single leg stretch', pattern: 'matLegs', alternating: true, lying: true, aliases: ['single-leg pull'], setup: `${FLOOR_SIDE} ${NEAR_CYCLE}` },
-      { id: 'doublelegstretch', name: 'Double leg stretch', pattern: 'matLegs', options: { heightCue: 'Draw both knees closer to your chest.' }, lying: true, setup: FLOOR_SIDE },
+      { id: 'singlelegstretch', name: 'Single leg stretch', pattern: 'matLegs', phases: ['in', 'out'], alternating: true, lying: true, aliases: ['single-leg pull'], setup: `${FLOOR_SIDE} ${NEAR_CYCLE}` },
+      { id: 'doublelegstretch', name: 'Double leg stretch', pattern: 'matLegs', phases: ['in', 'out'], options: { heightCue: 'Draw both knees closer to your chest.' }, lying: true, setup: FLOOR_SIDE },
       { id: 'scissors', name: 'Single straight-leg stretch', pattern: 'matLegs', options: { straightLegs: true, heightCue: 'Bring your top leg closer to vertical.' }, alternating: true, lying: true, aliases: ['scissors', 'scissor kicks'], setup: `${FLOOR_SIDE} ${NEAR_CYCLE}` },
       { id: 'teaser', name: 'Teaser', pattern: 'vUp', options: { fold: 100, lowerSec: 1 }, lying: true, setup: FLOOR_SIDE },
-      { id: 'deadbug', name: 'Dead bug', pattern: 'legReach', alternating: true, lying: true, setup: `${FLOOR_SIDE} ${NEAR_CYCLE}` },
+      { id: 'deadbug', name: 'Dead bug', pattern: 'legReach', phases: ['out', 'in'], alternating: true, lying: true, setup: `${FLOOR_SIDE} ${NEAR_CYCLE}` },
     ] },
     { id: 'mathips', name: 'Hips & legs', exercises: [
       { id: 'shoulderbridge', name: 'Shoulder bridge', pattern: 'hipExtension', options: { stretch: 135, extension: 165, lowerSec: 1, count: { extended: 155, flexed: 145 } }, lying: true, aliases: ['pilates bridge', 'pelvic curl'], setup: FLOOR_SIDE },
@@ -165,7 +166,7 @@ export const CATALOGUE = [
     ] },
     { id: 'matback', name: 'Back extension', exercises: [
       { id: 'swan', name: 'Swan', pattern: 'trunkRaise', options: { height: 22, flat: 10, count: { extended: 17, flexed: 12 }, heightCue: 'Reach the crown of your head forward and lift your chest a little higher.' }, lying: true, aliases: ['prone back extension', 'swan dive prep', 'cobra'], setup: 'Lie face down and film from the side at floor level, with your knees, hips and shoulders in frame.' },
-      { id: 'birddog', name: 'Bird dog', pattern: 'legReach', alternating: true, aliases: ['quadruped reach'], setup: `On hands and knees, film from the side with your whole body in frame. ${NEAR_CYCLE}` },
+      { id: 'birddog', name: 'Bird dog', pattern: 'legReach', phases: ['out', 'in'], alternating: true, aliases: ['quadruped reach'], setup: `On hands and knees, film from the side with your whole body in frame. ${NEAR_CYCLE}` },
     ] },
     { id: 'matholds', name: 'Holds', exercises: [
       { id: 'hundred', name: 'The hundred', pattern: 'liftedHold', options: { legs: [15, 70], torso: [12, 45] }, lying: true, aliases: ['100s', 'hundreds', 'pilates hundred'], setup: FLOOR_SIDE },
