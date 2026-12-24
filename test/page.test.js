@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -7,17 +7,44 @@ import { fileURLToPath } from 'node:url';
 const PUBLIC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const read = (file) => readFile(path.join(PUBLIC, file), 'utf8');
 
-describe('page and script stay in step', () => {
-  it('every element id app.js looks up exists once in index.html', async () => {
-    const [html, app] = await Promise.all([read('index.html'), read('js/app.js')]);
-    const used = new Set([...app.matchAll(/\$\('([\w-]+)'\)/g)].map((m) => m[1]));
-    // ids passed through loops, e.g. for (const id of ['setup', 'progress']) $(id)
-    for (const m of app.matchAll(/of \[([^\]]+)\]\) \$\(id\)/g)) {
-      for (const id of m[1].matchAll(/'([\w-]+)'/g)) used.add(id[1]);
+/** Every script of the app as [file, source]. */
+async function scripts() {
+  const files = (await readdir(path.join(PUBLIC, 'js'), { recursive: true })).filter((f) => f.endsWith('.js'));
+  return Promise.all(files.map(async (f) => [f, await read(`js/${f}`)]));
+}
+
+/** The element ids a script looks up with $(). */
+function idsUsed(source) {
+  const ids = new Set([...source.matchAll(/\$\('([\w-]+)'\)/g)].map((m) => m[1]));
+  // ids passed through loops, e.g. for (const id of ['setup', 'progress']) $(id)
+  for (const m of source.matchAll(/of \[([^\]]+)\]\) \$\(id\)/g)) {
+    for (const id of m[1].matchAll(/'([\w-]+)'/g)) ids.add(id[1]);
+  }
+  return ids;
+}
+
+const timesInPage = (html, id) => html.split(`id="${id}"`).length - 1;
+
+describe('page and scripts stay in step', () => {
+  it('every element id a script looks up exists once in index.html', async () => {
+    const html = await read('index.html');
+    const used = new Map((await scripts()).map(([file, source]) => [file, idsUsed(source)]));
+    for (const file of ['app.js', 'picker.js', 'results.js']) assert.ok(used.get(file).size > 5, `expected to find the ids ${file} uses`);
+    for (const [file, ids] of used) {
+      for (const id of ids) assert.equal(timesInPage(html, id), 1, `${file}: #${id} should appear exactly once`);
     }
-    assert.ok(used.size > 20, 'expected to find the ids app.js uses');
-    for (const id of used) {
-      assert.equal(html.split(`id="${id}"`).length - 1, 1, `#${id} should appear exactly once`);
+  });
+
+  it('every id a label refers to exists', async () => {
+    const html = await read('index.html');
+    const refs = [...html.matchAll(/aria-(?:labelledby|controls|describedby)="([^"]+)"/g)].flatMap((m) => m[1].split(' '));
+    assert.ok(refs.length > 3);
+    for (const id of refs) assert.equal(timesInPage(html, id), 1, `#${id}`);
+  });
+
+  it('builds the page from elements and text, never from HTML strings', async () => {
+    for (const [file, source] of await scripts()) {
+      assert.doesNotMatch(source, /\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/, file);
     }
   });
 });

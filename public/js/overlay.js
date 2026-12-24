@@ -1,6 +1,8 @@
-// Draws the skeleton, live joint angle and rep HUD on a canvas over the video.
+// Draws the skeleton, live joint angle and rep or hold HUD on a canvas over the video.
 
 import { sideIndices } from './exercises.js';
+import { GOOD_SCORE } from './report.js';
+import { formatClock } from './units.js';
 
 const BODY_LINKS = [
   [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
@@ -98,7 +100,8 @@ export function drawOverlay(ctx, { frames, analysis, exercise }, t) {
     }
     drawAngleTag(ctx, frame, exercise, analysis, i, scale);
   }
-  drawHud(ctx, analysis, t, scale);
+  if (analysis.summary.kind === 'hold') drawPanel(ctx, holdHud(analysis.timeline[i]), scale);
+  else drawRepHud(ctx, analysis, t, scale);
 }
 
 function drawAngleTag(ctx, frame, exercise, analysis, i, scale) {
@@ -114,26 +117,40 @@ function drawAngleTag(ctx, frame, exercise, analysis, i, scale) {
   label(ctx, `${exercise.primaryLabel} ${angle}°`, x, y, scale, OVERLAY_COLORS.focus);
 }
 
-function drawHud(ctx, analysis, t, scale) {
+/** HUD lines at one point of a timed hold: time held so far, and whether it is counting. */
+export function holdHud(point) {
+  return [
+    { text: `Hold ${formatClock(point?.heldSec ?? 0)}`, color: OVERLAY_COLORS.text },
+    point?.holding ? { text: 'In position', color: OVERLAY_COLORS.good } : { text: 'Out of position', color: OVERLAY_COLORS.bad },
+  ];
+}
+
+function drawRepHud(ctx, analysis, t, scale) {
   const done = analysis.reps.filter((r) => r.endT <= t);
   const last = done[done.length - 1];
   const pad = 12 * scale;
-  const lines = [`Reps ${done.length}/${analysis.reps.length}`];
-  if (last) lines.push(`Rep ${last.index}: ${last.score}/100`);
+  const lines = [{ text: `Reps ${done.length}/${analysis.reps.length}`, color: OVERLAY_COLORS.text }];
+  if (last) lines.push({ text: `Rep ${last.index}: ${last.score}/100`, color: last.score >= GOOD_SCORE ? OVERLAY_COLORS.good : OVERLAY_COLORS.bad });
+  drawPanel(ctx, lines, scale);
+  // Show the most important fix briefly after a rep that failed a check.
   const cue = cueCheck(last);
+  if (cue && t - last.endT < 1.5) {
+    label(ctx, cue.cue, pad, ctx.canvas.height - pad, scale, OVERLAY_COLORS.bad, ctx.canvas.width - pad * 2);
+  }
+}
+
+/** Lines of {text, color} on a dark panel in the top left corner. */
+function drawPanel(ctx, lines, scale) {
+  const pad = 12 * scale;
   ctx.font = `700 ${18 * scale}px system-ui, sans-serif`;
-  const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + pad * 2;
+  const w = Math.max(...lines.map((l) => ctx.measureText(l.text).width)) + pad * 2;
   const h = lines.length * 24 * scale + pad;
   ctx.fillStyle = OVERLAY_COLORS.panel;
   ctx.fillRect(pad, pad, w, h);
   lines.forEach((l, k) => {
-    ctx.fillStyle = k === 1 ? (last.score >= 80 ? OVERLAY_COLORS.good : OVERLAY_COLORS.bad) : OVERLAY_COLORS.text;
-    ctx.fillText(l, pad * 2, pad + (k + 1) * 24 * scale - 4 * scale);
+    ctx.fillStyle = l.color;
+    ctx.fillText(l.text, pad * 2, pad + (k + 1) * 24 * scale - 4 * scale);
   });
-  // Show the most important fix briefly after a rep that failed a check.
-  if (cue && t - last.endT < 1.5) {
-    label(ctx, cue.cue, pad, ctx.canvas.height - pad, scale, OVERLAY_COLORS.bad, ctx.canvas.width - pad * 2);
-  }
 }
 
 /** Text on a dark panel whose bottom-left is near (x, y), wrapped to maxWidth (panel included). */

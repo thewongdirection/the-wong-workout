@@ -31,6 +31,10 @@ video ──► MediaPipe Pose (in browser) ──► 33 landmarks / frame
 | `public/js/pose.js` | MediaPipe Pose Landmarker wrapper (GPU with CPU fallback); model download with progress and a SHA-256 check. |
 | `public/js/models.js` | The pose models (source URL, SHA-256, size) and the part files each is stored as. A model over 20 MiB is split into parts so no file exceeds Cloudflare's 25 MiB static-file limit; `pose.js` downloads and joins them. |
 | `public/js/video.js` | `<video>` helpers: loading, reading the duration (including WebM files that report none), cancellable seeking with a timeout. |
+| `public/js/app.js` | Wires the page together: setup, grading, playback, coaching and saving. |
+| `public/js/picker.js`, `exercise-choice.js` | The exercise picker dialog, and the pure logic behind it (recent list, row text, search view). |
+| `public/js/report.js`, `results.js` | What the results panel says for reps and for holds (pure), and putting it on the page. `wording.js` has the other words that differ between the two. |
+| `public/js/dom.js`, `prefs.js`, `units.js` | Small helpers: DOM, the setup remembered in this browser, height and time formats. |
 | `public/js/overlay.js`, `recorder.js` | Skeleton/HUD drawing and "Save graded video" (MediaRecorder). |
 | `public/js/theme-boot.js`, `theme.js` | System/Light/Dark choice: the first applies a saved choice before first paint, the second runs the switch. All colours are tokens at the top of `public/styles.css`. |
 | `public/js/platform.js` | The app's only I/O seam: calls the coach API (same-origin, or a configured URL for mobile builds) and saves files. |

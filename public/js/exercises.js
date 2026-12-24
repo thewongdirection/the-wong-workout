@@ -40,7 +40,6 @@ export function buildExercise(entry, area, group) {
     if (!Object.hasOwn(defaults, key)) throw new Error(`${entry.id}: pattern ${patternId} has no option ${key}`);
   }
   const definition = build({ ...defaults, ...options });
-  const setup = lying ? `${entry.setup} ${LYING_TIP}` : entry.setup;
   return Object.freeze({
     ...definition,
     id: entry.id,
@@ -50,8 +49,7 @@ export function buildExercise(entry, area, group) {
     area: area.id,
     group: group.id,
     bilateral: definition.view === 'front',
-    setup,
-    filming: setup, // the name app.js reads
+    setup: lying ? `${entry.setup} ${LYING_TIP}` : entry.setup,
     aliases,
     equipment,
     lying,
