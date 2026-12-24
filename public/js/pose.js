@@ -91,14 +91,14 @@ export async function fetchModel(model, { onProgress, signal, fetchImpl, subtle 
   return bytes;
 }
 
-/** Past this share of a clip, a seek that gets no answer means the pictures have run out. */
+/** Past this share of a clip, a seek that gets no answer is taken as the end of its frames. */
 const CLIP_END_SHARE = 0.9;
 const CLIP_END_TIMEOUT_MS = 4000;
 
 /**
- * Seek to time t; false when the clip has no more frames. A phone's recording often
- * claims to last longer than its last frame (the sound runs on), and Android then never
- * answers a seek past it. That video element may be stuck, so it is loaded afresh.
+ * Seek to time t; false when the clip has no more frames to give. Chrome on Android can
+ * leave a seek to the last few frames of a recording unanswered (seen with 4K HEVC from
+ * a Pixel). That video element may be stuck, so it is loaded afresh.
  */
 async function reachFrame(video, t, duration, signal) {
   const nearEnd = t >= duration * CLIP_END_SHARE;

@@ -9,7 +9,7 @@ class FakeVideo extends EventTarget {
 
   /**
    * reportedDuration: what the browser says before scanning (Infinity for MediaRecorder WebM).
-   * lastFrame: seeks past it are never answered, like an Android recording whose sound runs on.
+   * lastFrame: seeks past it are never answered, as Chrome on Android can do near the end of a clip.
    */
   constructor({ duration = 1, reportedDuration = duration, answersSeeks = true, lastFrame = Infinity } = {}) {
     super();
@@ -104,7 +104,7 @@ describe('PoseTracker.track', () => {
     assert.ok(frames.every((f) => f.landmarks?.length === 1));
   });
 
-  it('grades what it has when the pictures end before the stated duration', async () => {
+  it('grades what it has when the last few frames can’t be reached', async () => {
     const video = new FakeVideo({ duration: 2, lastFrame: 1.9 });
     const frames = await new PoseTracker(fakeLandmarker()).track(video, { fps: 10 });
     assert.equal(frames.length, 19);
