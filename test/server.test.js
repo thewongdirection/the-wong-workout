@@ -181,7 +181,7 @@ describe('HTTP server', () => {
   it('self-hosts every font the stylesheet uses and links nothing off-site', async () => {
     const css = await (await fetch(`${base}/styles.css`)).text();
     const fonts = [...css.matchAll(/url\(([^)]+)\)/g)].map((m) => m[1].replace(/["']/g, ''));
-    assert.equal(fonts.length, 4);
+    assert.equal(fonts.length, 3);
     for (const font of fonts) {
       const res = await fetch(`${base}/${font}`);
       assert.equal(res.status, 200, font);

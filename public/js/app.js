@@ -6,6 +6,7 @@ import { EXERCISES, getExercise } from './exercises.js';
 import { drawOverlay } from './overlay.js';
 import { requestCoaching, saveFile } from './platform.js';
 import { extensionFor, recordAnnotatedVideo } from './recorder.js';
+import { initTheme } from './theme.js';
 import { parseHeight } from './units.js';
 import { loadVideo } from './video.js';
 
@@ -340,6 +341,7 @@ function reset() {
 }
 
 // ---------- boot ----------
+initTheme();
 {
   const prefs = loadPrefs();
   const form = $('setup-form');
