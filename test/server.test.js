@@ -6,9 +6,11 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { clientKey, createCoachEndpoint } from '../server/http.js';
-import { addressKey } from '../server/http-shared.js';
+import { createCoachHandler } from '../server/coach-handler.js';
+import { MAX_BODY_BYTES, addressKey, createCoachRoute } from '../server/http-shared.js';
 import { coachLimitsFromEnv, createCoachLimiter, createRateLimiter } from '../server/rate-limit.js';
 import { createServer, resolveStaticPath } from '../server/server.js';
+import { fakeStorage } from './helpers/storage.js';
 
 function rawRequest(port, text) {
   return new Promise((resolve, reject) => {
@@ -69,46 +71,159 @@ describe('rate limiter', () => {
 
 describe('coach limiter (shared by the Node server and the Cloudflare Durable Object)', () => {
   const allowed = { allowed: true };
-  const refused = (reason) => ({ allowed: false, reason });
+  const refused = (reason, retryAfterSec = 60) => ({ allowed: false, reason, retryAfterSec });
 
-  it('defaults to 10 a minute per client and 60 overall', () => {
-    const check = createCoachLimiter();
-    for (let i = 0; i < 10; i++) assert.deepEqual(check('a', i), allowed);
-    assert.deepEqual(check('a', 10), refused('client'));
-    for (let i = 0; i < 50; i++) assert.deepEqual(check(`other-${i}`, 11), allowed);
-    assert.deepEqual(check('one-more', 12), refused('global'));
+  it('defaults to 10 a minute per client, and 20 Claude calls a minute overall', () => {
+    const limiter = createCoachLimiter();
+    for (let i = 0; i < 10; i++) assert.deepEqual(limiter.checkClient('a', i), allowed);
+    assert.deepEqual(limiter.checkClient('a', 10), refused('client'));
+    for (let i = 0; i < 20; i++) assert.deepEqual(limiter.takeGlobal(i), allowed);
+    assert.deepEqual(limiter.takeGlobal(20), refused('global'));
   });
 
-  it('does not count a request its client limit refuses towards the global limit', () => {
-    const check = createCoachLimiter({ clientMax: 1, globalMax: 2 });
-    assert.deepEqual(check('a', 0), allowed);
-    for (let i = 0; i < 5; i++) assert.deepEqual(check('a', 1), refused('client'));
-    assert.deepEqual(check('b', 2), allowed);
-    assert.deepEqual(check('c', 3), refused('global'));
+  it('keeps the client and global counts apart', () => {
+    const limiter = createCoachLimiter({ clientMax: 1, globalMax: 1 });
+    for (const key of ['a', 'b', 'c', 'd']) assert.deepEqual(limiter.checkClient(key, 0), allowed);
+    assert.deepEqual(limiter.takeGlobal(0), allowed);
+    assert.deepEqual(limiter.checkClient('e', 1), allowed);
   });
 
   it('starts both limits again when their window ends', () => {
-    const check = createCoachLimiter({ clientMax: 1, globalMax: 1 });
-    assert.deepEqual(check('a', 0), allowed);
-    assert.deepEqual(check('a', 59_999), refused('client'));
-    assert.deepEqual(check('b', 59_999), refused('global'));
-    assert.deepEqual(check('a', 60_000), allowed);
+    const limiter = createCoachLimiter({ clientMax: 1, globalMax: 1 });
+    assert.deepEqual([limiter.checkClient('a', 0), limiter.takeGlobal(0)], [allowed, allowed]);
+    assert.deepEqual([limiter.checkClient('a', 59_999), limiter.takeGlobal(59_999)], [refused('client'), refused('global')]);
+    assert.deepEqual([limiter.checkClient('a', 60_000), limiter.takeGlobal(60_000)], [allowed, allowed]);
   });
 
   it('caps tracked clients by dropping the oldest, without losing the global count', () => {
-    const check = createCoachLimiter({ clientMax: 1, globalMax: 4, maxClients: 2 });
-    for (const key of ['a', 'b', 'c']) assert.deepEqual(check(key, 0), allowed); // 'c' evicts 'a'
-    assert.deepEqual(check('c', 1), refused('client'));
-    assert.deepEqual(check('a', 2), allowed); // forgotten, but still counted globally
-    assert.deepEqual(check('d', 3), refused('global'));
+    const limiter = createCoachLimiter({ clientMax: 1, globalMax: 1, maxClients: 2 });
+    assert.deepEqual(limiter.takeGlobal(0), allowed);
+    for (const key of ['a', 'b', 'c']) assert.deepEqual(limiter.checkClient(key, 0), allowed); // 'c' evicts 'a'
+    assert.deepEqual(limiter.checkClient('c', 1), refused('client'));
+    assert.deepEqual(limiter.checkClient('a', 2), allowed); // forgotten
+    assert.deepEqual(limiter.takeGlobal(3), refused('global'));
+  });
+
+  describe('daily budget', () => {
+    const midnight = Date.UTC(2026, 11, 25);
+    const HOUR = 3_600_000;
+
+    it('defaults to 1000 calls a day', () => {
+      const limiter = createCoachLimiter({ globalMax: 5000 });
+      for (let i = 0; i < 1000; i++) assert.deepEqual(limiter.takeGlobal(midnight + i), allowed);
+      assert.equal(limiter.takeGlobal(midnight + 1000).reason, 'daily');
+    });
+
+    it('refuses the call after the last, saying how long until UTC midnight, then starts again', () => {
+      const limiter = createCoachLimiter({ dailyMax: 2 });
+      assert.deepEqual(limiter.takeGlobal(midnight - 5 * HOUR), allowed);
+      assert.deepEqual(limiter.takeGlobal(midnight - 2 * HOUR), allowed);
+      assert.deepEqual(limiter.takeGlobal(midnight - HOUR), refused('daily', 3600));
+      assert.deepEqual(limiter.takeGlobal(midnight - 1), refused('daily', 1));
+      assert.deepEqual(limiter.takeGlobal(midnight), allowed);
+    });
+
+    it('survives a new limiter on the same store, with one write per allowed call', () => {
+      const { kv, puts } = fakeStorage();
+      const rebuilt = () => createCoachLimiter({ dailyMax: 2, dailyStore: kv });
+      assert.deepEqual([rebuilt().takeGlobal(0), rebuilt().takeGlobal(1)], [allowed, allowed]);
+      assert.equal(rebuilt().takeGlobal(2).reason, 'daily');
+      assert.equal(puts.length, 2);
+    });
+
+    it('is not spent by calls the per-minute limit refuses', () => {
+      const limiter = createCoachLimiter({ globalMax: 1, dailyMax: 2 });
+      assert.deepEqual(limiter.takeGlobal(0), allowed);
+      for (let i = 0; i < 5; i++) assert.deepEqual(limiter.takeGlobal(1), refused('global'));
+      assert.deepEqual(limiter.takeGlobal(60_000), allowed);
+    });
   });
 
   it('reads the limits from env, ignoring values that are not positive integers', () => {
-    assert.deepEqual(coachLimitsFromEnv({ COACH_RATE_LIMIT_PER_MIN: '3', COACH_GLOBAL_LIMIT_PER_MIN: '7' }), { clientMax: 3, globalMax: 7 });
+    const env = (value) => ({ COACH_RATE_LIMIT_PER_MIN: value, COACH_GLOBAL_LIMIT_PER_MIN: value, COACH_DAILY_LIMIT: value });
+    assert.deepEqual(coachLimitsFromEnv(env('7')), { clientMax: 7, globalMax: 7, dailyMax: 7 });
     for (const bad of [undefined, '', '0', '-1', '1.5', 'lots']) {
-      assert.deepEqual(coachLimitsFromEnv({ COACH_RATE_LIMIT_PER_MIN: bad, COACH_GLOBAL_LIMIT_PER_MIN: bad }), { clientMax: 10, globalMax: 60 });
+      assert.deepEqual(coachLimitsFromEnv(env(bad)), { clientMax: 10, globalMax: 20, dailyMax: 1000 });
     }
   });
+});
+
+describe('coach route', () => {
+  const payload = {
+    exercise: 'curl', heightCm: 178, repCount: 1, score: 80,
+    avgConcentricSec: 1.5, avgEccentricSec: 1.5, avgTravelCm: 31, avgPeakSpeedCmS: 28,
+    checks: [{ id: 'full_squeeze', passed: 0, total: 1 }],
+    reps: [{ index: 1, score: 80, failed: ['full_squeeze'], concentricSec: 1.5, eccentricSec: 1.5, minAngle: 82, maxAngle: 163 }],
+  };
+  const silent = { warn() {}, error() {} };
+
+  /** A route with the real handler and limiter; `calls` lists limiter and Claude calls. */
+  function setup(limits, overrides = {}) {
+    const calls = [];
+    const real = createCoachLimiter(limits);
+    const client = { beta: { messages: { create: async () => {
+      calls.push('claude');
+      return { stop_reason: 'end_turn', content: [{ type: 'text', text: '{"headline":"Nice set"}' }] };
+    } } } };
+    const limiter = {
+      checkClient: (key) => (calls.push('client'), real.checkClient(key)),
+      takeGlobal: () => (calls.push('global'), real.takeGlobal()),
+      ...overrides,
+    };
+    const route = createCoachRoute({ handleCoach: createCoachHandler({ client, logger: silent }), limiter, logger: silent });
+    const post = (body, clientKey = 'a', headers = {}) =>
+      route({ method: 'POST', clientKey, contentType: 'application/json', chunks: [new TextEncoder().encode(JSON.stringify(body))], ...headers });
+    return { calls, post };
+  }
+
+  it('lets a valid request through after 60 invalid ones from six clients', async () => {
+    const { calls, post } = setup();
+    for (let i = 0; i < 60; i++) assert.equal((await post({}, `junk-${i % 6}`)).status, 400);
+    assert.equal(calls.includes('global'), false);
+    assert.equal((await post(payload, 'seventh')).status, 200);
+    assert.deepEqual(calls.slice(-3), ['client', 'global', 'claude']);
+  });
+
+  it('never spends the global budget on a refused client', async () => {
+    const { calls, post } = setup({ clientMax: 1 });
+    assert.equal((await post(payload)).status, 200);
+    for (let i = 0; i < 5; i++) assert.equal((await post(payload)).status, 429);
+    assert.equal(calls.filter((c) => c === 'global').length, 1);
+  });
+
+  it('refuses by headers alone, without calling the limiter or reading the body', async () => {
+    const { calls, post } = setup();
+    const chunks = { [Symbol.asyncIterator]: () => assert.fail('body read') };
+    assert.equal((await post(payload, 'a', { contentType: 'text/plain', chunks })).status, 415);
+    assert.equal((await post(payload, 'a', { contentType: undefined, chunks })).status, 415);
+    assert.equal((await post(payload, 'a', { contentLength: String(MAX_BODY_BYTES + 1), chunks })).status, 413);
+    assert.deepEqual(calls, []);
+  });
+
+  it('still limits the body as it is read when Content-Length is absent or wrong', async () => {
+    const { calls, post } = setup();
+    for (const contentLength of [undefined, '10', 'lots']) {
+      assert.equal((await post({ x: 'a'.repeat(MAX_BODY_BYTES) }, 'a', { contentLength })).status, 413);
+    }
+    assert.deepEqual(calls, ['client', 'client', 'client']);
+  });
+
+  it('answers 429 with the daily message once the day is spent', async () => {
+    const { post } = setup({ dailyMax: 1 });
+    assert.equal((await post(payload)).status, 200);
+    const { status, headers, body } = await post(payload);
+    assert.equal(status, 429);
+    assert.match(headers['Retry-After'], /^[1-9]\d*$/);
+    assert.deepEqual(JSON.parse(body), { error: "The coach has reached today's limit. Please try again tomorrow." });
+  });
+
+  for (const step of ['checkClient', 'takeGlobal']) {
+    it(`fails closed with a 503 when ${step} fails`, async () => {
+      const { calls, post } = setup({}, { [step]: () => { throw new Error('down'); } });
+      assert.equal((await post(payload)).status, 503);
+      assert.equal(calls.includes('claude'), false);
+    });
+  }
 });
 
 describe('clientKey', () => {
@@ -140,12 +255,15 @@ describe('addressKey (shared by the Node server and the Cloudflare Worker)', () 
     ['64:ff9b::192.0.2.1', '64:ff9b:0:0::/64'],
     ['::FFFF:198.51.100.4', '198.51.100.4'],
     ['1:2:3:4:5:6:7:8', '1:2:3:4::/64'],
-    ['unknown', 'unknown'],
-    ['1::2::3', '1::2::3'],
-    ['::1]:80/x?', '::1]:80/x?'],
-    ['12345::', '12345::'],
+    ['1.2.3.4:555', '1.2.3.4'],
+    ['[2001:db8::1]:443', '2001:db8:0:0::/64'],
+    ['[2001:db8::1]', '2001:db8:0:0::/64'],
+    ['[fe80::1%eth0]:443', 'fe80:0:0:0::/64'],
+    ['[::ffff:1.2.3.4]:80', '1.2.3.4'],
+    ...['', 'unknown', '1::2::3', '::1]:80/x?', '12345::', '256.1.1.1', '1.2.3', '01.2.3.4', '1.2.3.4:', '1.2.3.4:x', '1.2.3.4.5', '[1.2.3.4]:80', '[::1]x']
+      .map((garbage) => [garbage, 'invalid']),
   ]) {
-    it(`keys ${address} as ${key}`, () => assert.equal(addressKey(address), key));
+    it(`keys "${address}" as ${key}`, () => assert.equal(addressKey(address), key));
   }
 });
 
@@ -156,8 +274,8 @@ describe('HTTP server', () => {
 
   before(async () => {
     const coachEndpoint = createCoachEndpoint({
-      handleCoach: async (body) => (seen.push(body), { status: 200, body: { coaching: { ok: true } } }),
-      checkLimit: createCoachLimiter({ clientMax: 6 }),
+      handleCoach: async (body, admit) => (await admit(), seen.push(body), { status: 200, body: { coaching: { ok: true } } }),
+      limiter: createCoachLimiter({ clientMax: 4 }),
       logger: { error() {} },
     });
     server = createServer({ coachEndpoint });
@@ -243,7 +361,7 @@ describe('rate limits', () => {
   before(async () => {
     process.env.COACH_GLOBAL_LIMIT_PER_MIN = '3';
     const coachEndpoint = createCoachEndpoint({
-      handleCoach: async () => ({ status: 200, body: { coaching: {} } }),
+      handleCoach: async (body, admit) => (await admit(), { status: 200, body: { coaching: {} } }),
       trustProxy: true,
       logger: { error() {} },
     });
@@ -257,7 +375,7 @@ describe('rate limits', () => {
     return new Promise((r) => server.close(r));
   });
 
-  it('caps total coach requests per minute across all clients (COACH_GLOBAL_LIMIT_PER_MIN)', async () => {
+  it('caps total Claude calls per minute across all clients (COACH_GLOBAL_LIMIT_PER_MIN)', async () => {
     const statuses = [];
     for (let i = 0; i < 5; i++) {
       const res = await fetch(base, {

@@ -18,22 +18,23 @@ export function sendJson(res, status, body, extraHeaders = {}) {
  */
 export function clientKey(req, trustProxy) {
   const forwarded = trustProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1).trim() : '';
-  return addressKey(forwarded || req.socket?.remoteAddress || 'unknown');
+  return addressKey(forwarded || req.socket?.remoteAddress || '');
 }
 
 /**
  * Node-style (req, res) handler for POST /api/coach with method, size and rate checks.
- * The rate limits are counted in this process, so they apply per server instance.
+ * The limits, daily budget included, are counted in this process's memory: they apply
+ * per server instance and start again from zero when it restarts.
  * Used by both server/server.js and api/coach.js.
  */
 export function createCoachEndpoint({
   handleCoach = createCoachHandler(),
-  checkLimit = createCoachLimiter(coachLimitsFromEnv(process.env)),
+  limiter = createCoachLimiter(coachLimitsFromEnv(process.env)),
   trustProxy = process.env.TRUST_PROXY === '1',
   allowedOrigins = parseOrigins(process.env.ALLOWED_ORIGINS),
   logger = console,
 } = {}) {
-  const coachRoute = createCoachRoute({ handleCoach, checkLimit, allowedOrigins, logger });
+  const coachRoute = createCoachRoute({ handleCoach, limiter, allowedOrigins, logger });
 
   return async function coachEndpoint(req, res) {
     const { status, headers, body } = await coachRoute({
@@ -41,6 +42,7 @@ export function createCoachEndpoint({
       origin: req.headers.origin,
       clientKey: clientKey(req, trustProxy),
       contentType: req.headers['content-type'],
+      contentLength: req.headers['content-length'],
       chunks: req,
     });
     res.writeHead(status, headers);

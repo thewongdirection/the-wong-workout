@@ -1,4 +1,4 @@
-// Framework-agnostic handler for POST /api/coach: validate → ask Claude → validate reply.
+// Framework-agnostic handler for POST /api/coach: validate → admit → ask Claude → validate reply.
 // The Anthropic client is injected so tests can run without network or keys.
 
 import Anthropic from '@anthropic-ai/sdk';
@@ -20,8 +20,19 @@ const MAX_TOKENS = 16000;
 /** Models that accept server-side refusal fallbacks (`fallbacks: 'default'`). */
 export const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5', 'claude-fable-5-1', 'claude-fable-5-2']);
 
+/**
+ * The Anthropic client for every host. The SDK's defaults (two retries, a ten-minute
+ * timeout) would let one admitted request make more calls, and wait far longer, than is useful.
+ */
+export const createAnthropicClient = (options) => new Anthropic({ maxRetries: 1, timeout: 60_000, ...options });
+
 const reply = (status, body) => ({ status, body });
 
+/**
+ * Returns `handleCoach(body, admit) -> {status, body}`. `admit` is awaited once the
+ * body is known to be valid, just before Claude is called; it throws to stop the
+ * request (the route uses it to take a slot of the global limits).
+ */
 export function createCoachHandler({
   client,
   model = process.env.COACH_MODEL || DEFAULT_MODEL,
@@ -34,7 +45,7 @@ export function createCoachHandler({
   // Created on first use so the server can start (and serve the app) before a key is set.
   let api = client;
 
-  return async function handleCoach(body) {
+  return async function handleCoach(body, admit = async () => {}) {
     let payload;
     try {
       payload = validateCoachPayload(body);
@@ -43,10 +54,11 @@ export function createCoachHandler({
       throw err;
     }
     if (payload.repCount === 0) return reply(400, { error: 'No reps to coach yet.' });
+    await admit();
 
     let response;
     try {
-      api ??= new Anthropic();
+      api ??= createAnthropicClient();
       response = await api.beta.messages.create({
         model,
         max_tokens: MAX_TOKENS,

@@ -72,10 +72,22 @@ export function concatBytes(chunks) {
   return bytes;
 }
 
-/** Download a model (all its parts) and check it is complete. */
-export async function fetchModel(model, { onProgress, signal, fetchImpl } = {}) {
+async function sha256Hex(bytes, subtle) {
+  const digest = new Uint8Array(await subtle.digest('SHA-256', bytes));
+  return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Download a model (all its parts) and check it is complete and is the pinned file.
+ * Browsers only provide `crypto.subtle` on HTTPS and localhost. On plain HTTP the hash
+ * is skipped: anyone able to alter the model there could alter this script as well.
+ */
+export async function fetchModel(model, { onProgress, signal, fetchImpl, subtle = globalThis.crypto?.subtle } = {}) {
   const bytes = await fetchWithProgress(modelUrls(model), { onProgress, signal, expectedBytes: model.bytes, fetchImpl });
   if (bytes.length !== model.bytes) throw new Error('The AI model download was incomplete. Please try again.');
+  if (subtle && (await sha256Hex(bytes, subtle)) !== model.sha256) {
+    throw new Error('The AI model download was damaged. Please try again.');
+  }
   return bytes;
 }
 

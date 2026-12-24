@@ -71,13 +71,17 @@ export function validateCoachPayload(raw) {
     if (typeof id !== 'string' || !checkIds.has(id)) throw new CoachInputError('Unknown check');
     return id;
   };
+  const distinct = (ids) => {
+    if (new Set(ids).size !== ids.length) throw new CoachInputError('Duplicate check');
+    return ids;
+  };
   const repCount = num(raw.repCount, 0, 500, { nullable: false, integer: true });
   if (raw.reps.length !== Math.min(repCount, MAX_REPS_SENT)) throw new CoachInputError('Rep count does not match the reps');
-  const checks = raw.checks.slice(0, exercise.checks.length).map((c) => {
+  const checks = raw.checks.map((c) => {
     const total = num(c?.total, 0, repCount, { nullable: false, integer: true });
     return { id: checkId(c?.id), passed: num(c?.passed, 0, total, { nullable: false, integer: true }), total };
   });
-  if (new Set(checks.map((c) => c.id)).size !== checks.length) throw new CoachInputError('Duplicate check');
+  distinct(checks.map((c) => c.id));
   return {
     exercise: exercise.id,
     heightCm: num(raw.heightCm, 100, 250),
@@ -95,7 +99,7 @@ export function validateCoachPayload(raw) {
       return {
         index: num(r.index, 1, 500, { nullable: false, integer: true }),
         score: num(r.score, 0, 100, { nullable: false }),
-        failed: r.failed.slice(0, exercise.checks.length).map(checkId),
+        failed: distinct(r.failed.map(checkId)),
         concentricSec: num(r.concentricSec, 0, 60),
         eccentricSec: num(r.eccentricSec, 0, 60),
         minAngle,

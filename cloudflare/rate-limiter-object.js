@@ -2,26 +2,33 @@
 // same single instance, which handles every check in turn, so the limits are exact
 // across Cloudflare's locations.
 //
-// Counts live in memory only. A deploy, or Cloudflare restarting the object, starts
-// them again from zero; that is rare and costs at most one extra window of requests.
+// The per-minute counts live in memory only. A deploy, or Cloudflare restarting the
+// object, starts them again from zero; that is rare and costs at most one extra window
+// of requests. The day's count of Claude calls is in the object's storage, so it survives.
 
 import { RATE_WINDOW_MS, coachLimitsFromEnv, createCoachLimiter } from '../server/rate-limit.js';
 
 /** The CoachRateLimiter class; `Base` is DurableObject from `cloudflare:workers`. */
 export function coachRateLimiterClass(Base) {
   return class CoachRateLimiter extends Base {
-    #checkLimit;
+    #limiter;
     #awake;
 
     constructor(ctx, env) {
       super(ctx, env);
-      this.#checkLimit = createCoachLimiter(coachLimitsFromEnv(env));
+      this.#limiter = createCoachLimiter({ ...coachLimitsFromEnv(env), dailyStore: ctx.storage.kv });
     }
 
-    /** RPC: count one request from `clientKey`. Returns {allowed, reason?}. */
-    check(clientKey) {
+    /** RPC: count one request from `clientKey` (see createCoachLimiter for the result). */
+    checkClient(clientKey) {
       this.#stayAwake();
-      return this.#checkLimit(clientKey);
+      return this.#limiter.checkClient(clientKey);
+    }
+
+    /** RPC: take one Claude call from the limits all clients share. */
+    takeGlobal() {
+      this.#stayAwake();
+      return this.#limiter.takeGlobal();
     }
 
     /**

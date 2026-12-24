@@ -11,7 +11,8 @@ import {
   validateCoachPayload,
   validateCoaching,
 } from '../public/js/coach-contract.js';
-import { createCoachHandler } from '../server/coach-handler.js';
+import { createAnthropicClient, createCoachHandler } from '../server/coach-handler.js';
+import { createWorker } from '../cloudflare/worker.js';
 import * as S from './helpers/synthetic.js';
 
 const analysis = analyzeSession({
@@ -68,6 +69,9 @@ describe('coach payload', () => {
     ['non-array reps', (p) => (p.reps = 'x')],
     ['null rep', (p) => (p.reps[0] = null)],
     ['duplicate check id', (p) => (p.checks[1].id = p.checks[0].id)],
+    ['more checks than the exercise has', (p) => p.checks.push(p.checks[0])],
+    ['duplicate failed check in a rep', (p) => (p.reps[0].failed = ['full_squeeze', 'full_squeeze'])],
+    ['more failed ids than there are checks', (p) => (p.reps[0].failed = [...p.checks, p.checks[0]].map((c) => c.id))],
     ['more passes than reps checked', (p) => ((p.checks[0].passed = 3), (p.checks[0].total = 2))],
     ['a check total above the rep count', (p) => ((p.checks[0].total = 4), (p.checks[0].passed = 4))],
     ['min angle above max angle', (p) => ((p.reps[0].minAngle = 170), (p.reps[0].maxAngle = 90))],
@@ -178,6 +182,56 @@ describe('coach handler', () => {
     assert.equal((await handle({ exercise: 'nope' })).status, 400);
     assert.equal((await handle({ ...payload(), repCount: 0, reps: [] })).status, 400);
     assert.equal(client.calls.length, 0);
+  });
+
+  it('asks to be admitted once, only for a valid payload and before calling Claude', async () => {
+    const log = [];
+    const client = fakeClient(() => (log.push('claude'), textResponse(JSON.stringify(goodCoaching))));
+    const handle = createCoachHandler({ client, logger: silentLogger });
+    const admit = async () => void log.push('admit');
+    await handle({ exercise: 'nope' }, admit);
+    await handle({ ...payload(), repCount: 0, reps: [], checks: [] }, admit);
+    assert.deepEqual(log, []);
+    await handle(payload(), admit);
+    assert.deepEqual(log, ['admit', 'claude']);
+  });
+
+  it('does not call Claude when not admitted, and lets the refusal through', async () => {
+    const client = fakeClient(() => assert.fail('should not be called'));
+    const refusal = new Error('refused');
+    const handle = createCoachHandler({ client, logger: silentLogger });
+    await assert.rejects(handle(payload(), async () => { throw refusal; }), refusal);
+  });
+
+  it('builds clients with one retry and a 60 s timeout, on Node and in the Worker', async (t) => {
+    const { maxRetries, timeout } = createAnthropicClient({ apiKey: 'test-key' });
+    assert.deepEqual({ maxRetries, timeout }, { maxRetries: 1, timeout: 60_000 });
+
+    // Seen from outside: what each host's own client sends when the API keeps failing.
+    const sent = [];
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      sent.push(new Headers(init.headers).get('x-stainless-timeout'));
+      return new Response('{}', { status: 500, headers: { 'retry-after-ms': '1' } });
+    });
+    const saved = process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_API_KEY = 'test-key';
+    try {
+      assert.equal((await createCoachHandler({ logger: silentLogger })(payload())).status, 502);
+    } finally {
+      if (saved === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = saved;
+    }
+    assert.deepEqual(sent.splice(0), ['60', '60']);
+
+    const allowed = async () => ({ allowed: true });
+    const res = await createWorker({ logger: silentLogger }).fetch(
+      new Request('https://wong.example/api/coach', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload()),
+      }),
+      { ANTHROPIC_API_KEY: 'test-key', COACH_RATE_LIMITER: { getByName: () => ({ checkClient: allowed, takeGlobal: allowed }) } },
+    );
+    assert.equal(res.status, 502);
+    assert.deepEqual(sent, ['60', '60']);
   });
 
   it('returns 502 on refusal, truncation or malformed output', async () => {

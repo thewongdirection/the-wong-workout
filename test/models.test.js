@@ -165,6 +165,22 @@ describe('multi-part model download', () => {
     assert.ok(requested.every((r) => r.signal === signal));
   });
 
+  /** A one-file model whose manifest entry matches `bytes`. */
+  const pinned = (bytes) => ({ name: 'n.task', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
+
+  it('fetchModel accepts the pinned bytes and refuses a single flipped one', async () => {
+    const bytes = patterned(5000);
+    const model = pinned(bytes);
+    const fetching = (served, options) =>
+      fetchModel(model, { fetchImpl: fakeFetch({ [modelUrls(model)[0]]: served }).fetchImpl, ...options });
+    assert.deepEqual(await fetching(bytes), bytes);
+    const flipped = bytes.slice();
+    flipped[4321] ^= 1;
+    await assert.rejects(fetching(flipped), /damaged/);
+    // Plain HTTP: the browser has no crypto.subtle, so only the size can be checked.
+    assert.deepEqual(await fetching(flipped, { subtle: null }), flipped);
+  });
+
   it('fetchModel downloads every part of a model and checks the total size', async () => {
     const model = { name: 'm.task', bytes: 3 * MAX_PART_BYTES + 5 };
     const urlsFor = modelUrls(model);
@@ -175,7 +191,7 @@ describe('multi-part model download', () => {
     await assert.rejects(fetchModel(model, { fetchImpl }), /incomplete/);
     assert.deepEqual(requested.map((r) => r.url), urlsFor);
 
-    const exact = { name: 'n.task', bytes: 40 };
+    const exact = pinned(patterned(40));
     const { fetchImpl: ok } = fakeFetch({ [modelUrls(exact)[0]]: patterned(40) }, { chunk: 7, withLength: false });
     const progress = [];
     assert.equal((await fetchModel(exact, { onProgress: (got, total) => progress.push([got, total]), fetchImpl: ok })).length, 40);
