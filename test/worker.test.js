@@ -147,7 +147,7 @@ describe('Cloudflare Worker: /api/coach', () => {
   it('400s bad JSON and an invalid payload, without calling Claude', async () => {
     const { client, call } = setup();
     assert.equal((await call(post('{not json'))).status, 400);
-    const res = await call(post(JSON.stringify({ exercise: 'deadlift' })));
+    const res = await call(post(JSON.stringify({ exercise: 'juggling' })));
     assert.equal(res.status, 400);
     assert.deepEqual(await res.json(), { error: 'Invalid analysis data.' });
     assert.equal(client.calls.length, 0);

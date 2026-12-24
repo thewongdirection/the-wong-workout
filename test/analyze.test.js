@@ -335,7 +335,7 @@ describe('analyzeSession: robustness', () => {
   });
 
   it('rejects an unknown exercise', () => {
-    assert.throws(() => analyze('deadlift', []), /Unknown exercise/);
+    assert.throws(() => analyze('juggling', []), /Unknown exercise/);
   });
 
   it('every check weight set sums to 100', () => {
