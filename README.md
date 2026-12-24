@@ -30,6 +30,7 @@ video ──► MediaPipe Pose (in browser) ──► 33 landmarks / frame
 | `public/js/coach-contract.js` | Shared by browser and server: the payload sent to Claude, strict validation, the prompt, and validation of Claude's reply. |
 | `public/js/pose.js` | MediaPipe Pose Landmarker wrapper (GPU with CPU fallback); model download with progress and a SHA-256 check. |
 | `public/js/models.js` | The pose models (source URL, SHA-256, size) and the part files each is stored as. A model over 20 MiB is split into parts so no file exceeds Cloudflare's 25 MiB static-file limit; `pose.js` downloads and joins them. |
+| `public/js/frames.js` | Reads a clip's frames for tracking by playing it through once, in small copies; falls back to seeking. |
 | `public/js/video.js` | `<video>` helpers: loading, reading the duration (including WebM files that report none), cancellable seeking with a timeout. |
 | `public/js/app.js` | Wires the page together: setup, grading, playback, coaching and saving. |
 | `public/js/picker.js`, `exercise-choice.js` | The exercise picker dialog, and the pure logic behind it (recent list, row text, search view). |

@@ -2,8 +2,9 @@
 // and tracks a video frame by frame. Everything runs locally in the browser.
 
 import { FilesetResolver, PoseLandmarker } from '../vendor/tasks-vision/vision_bundle.mjs';
+import { readFrames } from './frames.js';
 import { MODELS, modelParts } from './models.js';
-import { abortError, loadVideo, readDuration, seek, VideoTimeoutError } from './video.js';
+import { readDuration } from './video.js';
 
 const VENDOR = new URL('../vendor/', import.meta.url);
 
@@ -91,27 +92,6 @@ export async function fetchModel(model, { onProgress, signal, fetchImpl, subtle 
   return bytes;
 }
 
-/** Past this share of a clip, a seek that gets no answer is taken as the end of its frames. */
-const CLIP_END_SHARE = 0.9;
-const CLIP_END_TIMEOUT_MS = 4000;
-
-/**
- * Seek to time t; false when the clip has no more frames to give. Chrome on Android can
- * leave a seek to the last few frames of a recording unanswered (seen with 4K HEVC from
- * a Pixel). That video element may be stuck, so it is loaded afresh.
- */
-async function reachFrame(video, t, duration, signal) {
-  const nearEnd = t >= duration * CLIP_END_SHARE;
-  try {
-    await seek(video, t, nearEnd ? { signal, timeoutMs: CLIP_END_TIMEOUT_MS } : { signal });
-    return true;
-  } catch (err) {
-    if (!nearEnd || !(err instanceof VideoTimeoutError)) throw err;
-    await loadVideo(video, video.src, { signal });
-    return false;
-  }
-}
-
 export class PoseTracker {
   static #cache = new Map();
 
@@ -156,10 +136,10 @@ export class PoseTracker {
   }
 
   /**
-   * Seek through the video at `fps`, returning one entry per sampled frame:
+   * Go through the video at `fps`, returning one entry per sampled frame:
    * {t, landmarks: [{x, y, z, visibility}] | null}. Coordinates are 0–1.
    */
-  async track(video, { fps, onProgress, signal }) {
+  async track(video, { fps, onProgress, signal, createCanvas }) {
     const duration = await readDuration(video, { signal });
     if (!Number.isFinite(duration) || duration <= 0) throw new Error('This video could not be read.');
     if (duration > MAX_VIDEO_SECONDS + 0.5) throw new Error(`Please use a clip of ${MAX_VIDEO_SECONDS} seconds or less.`);
@@ -170,19 +150,19 @@ export class PoseTracker {
     // doesn't start from where the previous one left off.
     await this.#landmarker.setOptions({ runningMode: 'VIDEO' });
 
-    const step = 1 / fps;
     const frames = [];
-    for (let t = step / 2; t < duration; t += step) {
-      if (signal?.aborted) throw abortError();
-      if (!(await reachFrame(video, t, duration, signal))) break;
-      this.#clockMs += Math.max(1, Math.round(step * 1000));
-      const result = this.#landmarker.detectForVideo(video, this.#clockMs);
-      const pose = result.landmarks?.[0];
+    let previous = null;
+    for await (const { t, image } of readFrames(video, { fps, duration, signal, createCanvas })) {
+      const elapsedMs = previous === null ? 1000 / fps : (t - previous) * 1000;
+      previous = t;
+      this.#clockMs += Math.max(1, Math.round(elapsedMs));
+      const pose = this.#landmarker.detectForVideo(image, this.#clockMs).landmarks?.[0];
       frames.push({
         t,
         landmarks: pose ? pose.map(({ x, y, z, visibility }) => ({ x, y, z, visibility })) : null,
       });
       onProgress?.(Math.min(1, t / duration));
+      await new Promise((resume) => setTimeout(resume)); // let the page repaint and Cancel work
     }
     return frames;
   }

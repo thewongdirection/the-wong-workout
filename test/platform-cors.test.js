@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { coachErrorText, coachUrl, requestCoaching, saveFile } from '../public/js/platform.js';
+import { coachErrorText, coachUrl, defaultQuality, keepScreenOn, requestCoaching, saveFile } from '../public/js/platform.js';
 import { recordAnnotatedVideo } from '../public/js/recorder.js';
 import { createCoachEndpoint } from '../server/http.js';
 import { corsHeaders, parseOrigins } from '../server/http-shared.js';
@@ -133,5 +133,24 @@ describe('CORS', () => {
       assert.equal((await post('https://localhost')).headers.get('access-control-allow-origin'), 'https://localhost');
       assert.equal((await post('https://evil.example')).headers.get('access-control-allow-origin'), null);
     });
+  });
+});
+
+describe('phones', () => {
+  it('start on the faster tracking; computers on the more accurate one', () => {
+    const matches = (coarse) => () => coarse;
+    assert.equal(defaultQuality({ userAgentData: { mobile: true }, matches: matches(false) }), 'fast');
+    assert.equal(defaultQuality({ matches: matches(true) }), 'fast'); // iPhones report no userAgentData
+    assert.equal(defaultQuality({ userAgentData: { mobile: false }, matches: matches(false) }), 'best');
+  });
+
+  it('keep the screen on until told otherwise, and cope without support', async () => {
+    let released = 0;
+    keepScreenOn({ request: async () => ({ release: () => released++ }) })();
+    await new Promise(setImmediate);
+    assert.equal(released, 1);
+    keepScreenOn({ request: async () => { throw new Error('low battery'); } })();
+    keepScreenOn(undefined)();
+    await new Promise(setImmediate);
   });
 });

@@ -1,7 +1,7 @@
 // Renders the video with its overlay into a new video file using MediaRecorder.
 // Plays the clip once in real time (muted) while recording a canvas stream.
 
-import { abortError, seek, waitForEvent } from './video.js';
+import { abortError, fitWithin, MAX_OUTPUT_SIDE, seek, waitForEvent } from './video.js';
 
 const MIME_CANDIDATES = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
 
@@ -26,8 +26,7 @@ export async function recordAnnotatedVideo(video, draw, { onProgress, signal } =
   if (!mimeType) throw new Error('This browser cannot save video. Try the latest Chrome or Safari.');
 
   const canvas = document.createElement('canvas');
-  canvas.width = video.videoWidth;
-  canvas.height = video.videoHeight;
+  Object.assign(canvas, fitWithin(video, MAX_OUTPUT_SIDE));
   const ctx = canvas.getContext('2d');
   const stream = canvas.captureStream(30);
   const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6_000_000 });

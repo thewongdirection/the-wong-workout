@@ -71,7 +71,7 @@
             <label><input type="radio" name="quality" value="best" checked> Best accuracy</label>
             <label><input type="radio" name="quality" value="fast"> Faster</label>
           </div>
-          <p id="tracking-hint" class="hint">Faster checks half as many frames. Use it on older phones.</p>
+          <p id="tracking-hint" class="hint">Faster checks half as many frames. Best for phones.</p>
         </div>
       </fieldset>
 
@@ -91,6 +91,7 @@
   </section>
 
   <section id="progress" class="progress" hidden>
+    <video id="scan" playsinline muted aria-hidden="true" tabindex="-1" disablepictureinpicture></video>
     <p id="progress-label" aria-live="polite">Loading the AI model…</p>
     <div id="progress-bar" class="bar" role="progressbar" aria-labelledby="progress-label" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress-fill"></div></div>
     <p id="progress-detail"></p>
