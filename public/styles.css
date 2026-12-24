@@ -1,7 +1,7 @@
-/* Self-hosted fonts (OFL-1.1), copied into public/vendor/fonts by `npm run vendor`. */
-@font-face{font-family:"Archivo";font-style:normal;font-weight:400;font-display:swap;src:url(vendor/fonts/archivo-latin-400-normal.woff2) format("woff2")}
-@font-face{font-family:"Archivo";font-style:normal;font-weight:600;font-display:swap;src:url(vendor/fonts/archivo-latin-600-normal.woff2) format("woff2")}
-@font-face{font-family:"Archivo";font-style:normal;font-weight:800;font-display:swap;src:url(vendor/fonts/archivo-latin-800-normal.woff2) format("woff2")}
+/* Self-hosted fonts (OFL-1.1), copied into public/vendor by `npm run vendor`. */
+@font-face{font-family:"Archivo";font-style:normal;font-weight:400;font-display:swap;src:url(vendor/archivo-5.3.0/archivo-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"Archivo";font-style:normal;font-weight:600;font-display:swap;src:url(vendor/archivo-5.3.0/archivo-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Archivo";font-style:normal;font-weight:800;font-display:swap;src:url(vendor/archivo-5.3.0/archivo-latin-800-normal.woff2) format("woff2")}
 
 /* Design tokens. Every colour on the page comes from this block; --bg is repeated
    in index.html (theme-color) and manifest.webmanifest, which can't read it. */

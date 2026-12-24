@@ -1,10 +1,10 @@
 // MediaPipe Pose Landmarker wrapper: loads the model (with download progress)
 // and tracks a video frame by frame. Everything runs locally in the browser.
 
-import { FilesetResolver, PoseLandmarker } from '../vendor/tasks-vision/vision_bundle.mjs';
+import { FilesetResolver, PoseLandmarker } from '../vendor/mediapipe-1.2.3/vision_bundle.mjs';
 import { readFrames } from './frames.js';
 import { MODELS, modelParts } from './models.js';
-import { readDuration } from './video.js';
+import { abortError, readDuration } from './video.js';
 
 const VENDOR = new URL('../vendor/', import.meta.url);
 
@@ -92,24 +92,59 @@ export async function fetchModel(model, { onProgress, signal, fetchImpl, subtle 
   return bytes;
 }
 
+/**
+ * Start `load(onProgress)` once and let any number of callers wait for it. Returns
+ * `join({onProgress, signal})`: progress so far is reported at once, then as it comes.
+ */
+export function shareLoad(load) {
+  const listeners = new Set();
+  let latest = null;
+  const result = load((...progress) => {
+    latest = progress;
+    for (const listener of listeners) listener(...progress);
+  });
+  return async function join({ onProgress, signal }) {
+    if (signal?.aborted) throw abortError();
+    let onAbort;
+    const aborted = new Promise((_, reject) => {
+      onAbort = () => reject(abortError());
+      signal?.addEventListener('abort', onAbort);
+    });
+    if (onProgress) {
+      listeners.add(onProgress);
+      if (latest) onProgress(...latest);
+    }
+    try {
+      return await Promise.race([result, aborted]);
+    } finally {
+      listeners.delete(onProgress);
+      signal?.removeEventListener('abort', onAbort);
+    }
+  };
+}
+
 export class PoseTracker {
   static #cache = new Map();
 
-  /** Load (once per quality) a landmarker; GPU when available, else CPU. */
-  static load(quality, onProgress, signal) {
+  /**
+   * Load (once per quality) a landmarker; GPU when available, else CPU. The load is
+   * shared, so it can be started early and joined later. `signal` only stops this
+   * caller from waiting: the download goes on, ready for the next try.
+   */
+  static load(quality, { onProgress, signal } = {}) {
     if (!PoseTracker.#cache.has(quality)) {
-      const promise = PoseTracker.#create(quality, onProgress, signal);
-      PoseTracker.#cache.set(quality, promise);
-      promise.catch(() => PoseTracker.#cache.delete(quality));
+      const load = shareLoad((report) => PoseTracker.#create(quality, report));
+      PoseTracker.#cache.set(quality, load);
+      load({}).catch(() => PoseTracker.#cache.delete(quality));
     }
-    return PoseTracker.#cache.get(quality);
+    return PoseTracker.#cache.get(quality)({ onProgress, signal });
   }
 
-  static async #create(quality, onProgress, signal) {
+  static async #create(quality, onProgress) {
     const { model } = QUALITY[quality];
     const [fileset, modelBytes] = await Promise.all([
-      FilesetResolver.forVisionTasks(new URL('wasm', VENDOR).href),
-      fetchModel(model, { onProgress, signal }),
+      FilesetResolver.forVisionTasks(new URL('mediapipe-1.2.3', VENDOR).href),
+      fetchModel(model, { onProgress }),
     ]);
     const make = (delegate) =>
       PoseLandmarker.createFromOptions(fileset, {

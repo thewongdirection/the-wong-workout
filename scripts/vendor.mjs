@@ -17,13 +17,21 @@ const VENDOR = path.join(PUBLIC, 'vendor');
 const MODELS_DIR = path.join(VENDOR, 'models');
 const NODE_MODULES = path.join(ROOT, 'node_modules');
 
+const { dependencies } = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
+/**
+ * Folders in public/vendor. Browsers keep these files for a year, so the names carry
+ * the version: an upgrade must also update the paths in pose.js and styles.css.
+ */
+export const RUNTIME_DIR = `mediapipe-${dependencies['@mediapipe/tasks-vision']}`;
+export const FONTS_DIR = `archivo-${dependencies['@fontsource/archivo']}`;
+
 /** [source in node_modules, destination in public/vendor] */
 const COPIES = [
-  ['@mediapipe/tasks-vision/vision_bundle.mjs', 'tasks-vision/vision_bundle.mjs'],
-  ['@mediapipe/tasks-vision/wasm/vision_wasm_internal.js', 'wasm/vision_wasm_internal.js'],
-  ['@mediapipe/tasks-vision/wasm/vision_wasm_internal.wasm', 'wasm/vision_wasm_internal.wasm'],
+  ['@mediapipe/tasks-vision/vision_bundle.mjs', `${RUNTIME_DIR}/vision_bundle.mjs`],
+  ['@mediapipe/tasks-vision/wasm/vision_wasm_internal.js', `${RUNTIME_DIR}/vision_wasm_internal.js`],
+  ['@mediapipe/tasks-vision/wasm/vision_wasm_internal.wasm', `${RUNTIME_DIR}/vision_wasm_internal.wasm`],
   // Only the Latin subsets and weights that styles.css declares.
-  ...['400', '600', '800'].map((w) => [`@fontsource/archivo/files/archivo-latin-${w}-normal.woff2`, `fonts/archivo-latin-${w}-normal.woff2`]),
+  ...['400', '600', '800'].map((w) => [`@fontsource/archivo/files/archivo-latin-${w}-normal.woff2`, `${FONTS_DIR}/archivo-latin-${w}-normal.woff2`]),
 ];
 
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
@@ -82,7 +90,12 @@ export async function oversizedFiles(dir, maxBytes = MAX_ASSET_BYTES) {
 }
 
 async function main() {
-  await Promise.all(['tasks-vision', 'wasm', 'models', 'fonts'].map((d) => mkdir(path.join(VENDOR, d), { recursive: true })));
+  const folders = [RUNTIME_DIR, FONTS_DIR, 'models'];
+  await Promise.all(folders.map((d) => mkdir(path.join(VENDOR, d), { recursive: true })));
+  for (const old of (await readdir(VENDOR)).filter((d) => !folders.includes(d))) {
+    await rm(path.join(VENDOR, old), { recursive: true, force: true });
+    console.log(`✗ removed ${old}`);
+  }
   for (const [from, to] of COPIES) {
     await copyFile(path.join(NODE_MODULES, from), path.join(VENDOR, to));
     console.log(`✓ ${to}`);

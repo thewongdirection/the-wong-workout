@@ -59,3 +59,6 @@ export function keepScreenOn(wakeLock = navigator.wakeLock) {
   const lock = wakeLock?.request('screen').catch(() => null);
   return () => void lock?.then((held) => held?.release());
 }
+
+/** Whether the visitor has asked their browser to use less data (Chrome on Android). */
+export const savesData = (connection = navigator.connection) => Boolean(connection?.saveData);

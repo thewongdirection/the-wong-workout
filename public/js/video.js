@@ -48,6 +48,25 @@ export function loadVideo(video, url, options = {}) {
   return loaded;
 }
 
+/**
+ * Call `draw(t)` now and whenever the video shows a new picture, with that picture's time.
+ * Browsers that can't say when that is get a call per screen refresh. Returns a stop function.
+ */
+export function onEachFrame(video, draw) {
+  const framed = Boolean(video.requestVideoFrameCallback);
+  let request;
+  const next = () => {
+    request = framed ? video.requestVideoFrameCallback(onFrame) : requestAnimationFrame(onFrame);
+  };
+  const onFrame = (_, frame) => {
+    draw(frame?.mediaTime ?? video.currentTime);
+    next();
+  };
+  draw(video.currentTime);
+  next();
+  return () => (framed ? video.cancelVideoFrameCallback(request) : cancelAnimationFrame(request));
+}
+
 /** Let go of the video's file and decoder. */
 export function unloadVideo(video) {
   video.removeAttribute('src');

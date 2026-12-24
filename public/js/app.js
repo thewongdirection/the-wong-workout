@@ -7,14 +7,14 @@ import { addRecent, choiceMeta, cleanRecent, knownExerciseId } from './exercise-
 import { getExercise } from './exercises.js';
 import { drawOverlay, labelZoom } from './overlay.js';
 import { initPicker } from './picker.js';
-import { coachErrorText, defaultQuality, keepScreenOn, requestCoaching, saveFile } from './platform.js';
+import { coachErrorText, defaultQuality, keepScreenOn, requestCoaching, saveFile, savesData } from './platform.js';
 import { loadPrefs, savePrefs } from './prefs.js';
 import { extensionFor, recordAnnotatedVideo } from './recorder.js';
 import { describeResults } from './report.js';
 import { renderCoaching, renderReport } from './results.js';
 import { initTheme } from './theme.js';
 import { parseHeight } from './units.js';
-import { fitWithin, loadVideo, MAX_OUTPUT_SIDE, unloadVideo } from './video.js';
+import { fitWithin, loadVideo, MAX_OUTPUT_SIDE, onEachFrame, unloadVideo } from './video.js';
 import { wordingFor } from './wording.js';
 
 const state = {
@@ -33,7 +33,7 @@ const state = {
   heightCm: null,
   session: null,
   coaching: false,
-  raf: 0,
+  stopOverlay: null,
 };
 
 // ---------- setup ----------
@@ -73,6 +73,15 @@ function renderDrop() {
   $('grade').disabled = !file;
 }
 
+/** Once there is a video, fetch the model while the rest is filled in. Errors are left to `grade`, which tries again. */
+async function loadModelEarly() {
+  if (!state.file || savesData()) return;
+  try {
+    const { PoseTracker } = await import('./pose.js');
+    await PoseTracker.load($('setup-form').quality.value);
+  } catch {}
+}
+
 function updateUnit() {
   const ftin = $('setup-form').unit.value === 'ftin';
   $('height-cm').hidden = ftin;
@@ -97,12 +106,13 @@ function setFile(file) {
   state.file = file;
   $('setup-error').textContent = '';
   renderDrop();
+  loadModelEarly();
 }
 
 // ---------- progress ----------
 function show(section) {
   for (const id of ['setup', 'progress', 'results']) $(id).hidden = id !== section;
-  if (section !== 'results') cancelAnimationFrame(state.raf);
+  if (section !== 'results') stopOverlay();
 }
 
 /** Show a section from its top, with the keyboard focus on one of its elements. */
@@ -142,9 +152,9 @@ async function grade(event) {
 
   try {
     const { PoseTracker, QUALITY } = await import('./pose.js');
-    const tracker = await PoseTracker.load(quality, (got, total) => {
+    const tracker = await PoseTracker.load(quality, { signal, onProgress: (got, total) => {
       setProgress('Loading the AI model…', total ? got / total : 0, total ? `${mb(got)} of ${mb(total)} MB` : `${mb(got)} MB`);
-    }, signal);
+    } });
 
     if (state.videoUrl) URL.revokeObjectURL(state.videoUrl);
     state.videoUrl = URL.createObjectURL(state.file);
@@ -196,7 +206,7 @@ function renderResults() {
   Object.assign(canvas, fitWithin(video, MAX_OUTPUT_SIDE));
   video.currentTime = 0;
   goTo('results', 'results-title');
-  startOverlayLoop();
+  startOverlay();
 }
 
 /** Play from just before a rep, hold or break. */
@@ -232,16 +242,29 @@ function setRendering(on) {
   for (const button of $('parts').querySelectorAll('button')) button.disabled = on;
 }
 
-function startOverlayLoop() {
+function stopOverlay() {
+  state.stopOverlay?.();
+}
+
+/** Keep the overlay in step with the picture. */
+function startOverlay() {
   const video = $('video');
   const ctx = $('overlay').getContext('2d');
-  cancelAnimationFrame(state.raf);
-  const tick = () => {
+  stopOverlay();
+  let shown = 0;
+  const draw = (t = shown) => {
+    shown = t;
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-    drawOverlay(ctx, state, video.currentTime, labelZoom(ctx.canvas));
-    state.raf = requestAnimationFrame(tick);
+    drawOverlay(ctx, state, t, labelZoom(ctx.canvas));
   };
-  tick();
+  const stopFrames = onEachFrame(video, draw);
+  const onResize = () => draw(); // the labels are sized to the screen
+  window.addEventListener('resize', onResize);
+  state.stopOverlay = () => {
+    stopFrames();
+    window.removeEventListener('resize', onResize);
+    state.stopOverlay = null;
+  };
 }
 
 async function coach() {
@@ -275,7 +298,7 @@ async function saveVideo() {
   const view = { frames: state.frames, analysis: state.analysis, exercise: state.exercise };
   const status = $('save-status');
   setRendering(true);
-  cancelAnimationFrame(state.raf);
+  stopOverlay();
   try {
     const blob = await recordAnnotatedVideo($('video'), (ctx, t) => drawOverlay(ctx, view, t), {
       signal,
@@ -290,7 +313,7 @@ async function saveVideo() {
   } finally {
     if (!signal.aborted) {
       setRendering(false);
-      startOverlayLoop();
+      startOverlay();
     }
   }
 }
@@ -335,7 +358,10 @@ initTheme();
   });
   form.addEventListener('change', (e) => {
     if (e.target.name === 'unit') updateUnit();
-    if (e.target.name === 'quality') state.tracking = e.target.value;
+    if (e.target.name === 'quality') {
+      state.tracking = e.target.value;
+      loadModelEarly();
+    }
   });
   for (const id of ['cm', 'ft', 'in']) $(id).addEventListener('input', readHeight);
   $('file').addEventListener('change', (e) => setFile(e.target.files?.[0]));

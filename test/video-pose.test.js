@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { PoseTracker } from '../public/js/pose.js';
-import { fitWithin, readDuration, seek, waitForEvent } from '../public/js/video.js';
+import { PoseTracker, shareLoad } from '../public/js/pose.js';
+import { fitWithin, onEachFrame, readDuration, seek, waitForEvent } from '../public/js/video.js';
 
 /** Enough of HTMLVideoElement for seeking: answers each seek with 'seeked' a moment later. */
 class FakeVideo extends EventTarget {
@@ -267,5 +267,63 @@ describe('PoseTracker.track by seeking, where frames can’t be followed in play
     assert.deepEqual(kinds, ['setOptions', 'detect', 'detect', 'detect', 'setOptions', 'detect', 'detect', 'detect']);
     const stamps = landmarker.log.filter(([kind]) => kind === 'detect').map(([, ms]) => ms);
     assert.ok(stamps.every((ms, i) => i === 0 || ms > stamps[i - 1]));
+  });
+});
+
+describe('a load shared by several callers', () => {
+  const started = () => {
+    const load = {};
+    load.join = shareLoad((report) => new Promise((resolve, reject) => Object.assign(load, { report, resolve, reject })));
+    return load;
+  };
+
+  it('starts once and tells a late caller how far it is', async () => {
+    const load = started();
+    const early = load.join({});
+    load.report(5, 10);
+    const seen = [];
+    const late = load.join({ onProgress: (...p) => seen.push(p) });
+    load.report(10, 10);
+    load.resolve('model');
+    assert.deepEqual(await Promise.all([early, late]), ['model', 'model']);
+    assert.deepEqual(seen, [[5, 10], [10, 10]]);
+  });
+
+  it('lets one caller give up without stopping the others', async () => {
+    const load = started();
+    const controller = new AbortController();
+    const seen = [];
+    const impatient = load.join({ signal: controller.signal, onProgress: () => seen.push(1) });
+    const patient = load.join({});
+    controller.abort();
+    await assert.rejects(impatient, { name: 'AbortError' });
+    load.report(1, 2);
+    assert.deepEqual(seen, []);
+    load.resolve('model');
+    assert.equal(await patient, 'model');
+    await assert.rejects(load.join({ signal: controller.signal }), { name: 'AbortError' });
+  });
+
+  it('passes a failure to everyone waiting', async () => {
+    const load = started();
+    const waiting = [load.join({}), load.join({})];
+    load.reject(new Error('offline'));
+    for (const caller of waiting) await assert.rejects(caller, /offline/);
+  });
+});
+
+describe('drawing with each frame', () => {
+  it('draws at once, then only when the picture changes, until stopped', async () => {
+    const video = new PlayingVideo({ duration: 1, frameRate: 10 });
+    const drawn = [];
+    const stop = onEachFrame(video, (t) => drawn.push(t));
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(drawn, [0]); // paused: no redraws
+    video.play();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(drawn.length, 11);
+    assert.equal(drawn.at(-1), 0.9);
+    stop();
+    assert.equal(video.callback, null);
   });
 });
