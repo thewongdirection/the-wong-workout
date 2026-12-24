@@ -4,29 +4,41 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The Wong Workout</title>
-<meta name="description" content="Grade every rep of your workout in your browser, then get coaching from Claude.">
-<meta name="theme-color" content="#1d3fdc">
+<meta name="description" content="Grade your workout form in your browser, then get coached by Claude.">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf9f7" data-scheme="light">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101113" data-scheme="dark">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
+<script src="js/theme-boot.js"></script>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header class="band">
-  <div class="wrap top">
-    <p class="brand">The Wong Workout</p>
-    <h1>Grade every rep. Get coached by Claude.</h1>
-    <p class="lede">Your video is tracked on your own device and never uploaded. Only the rep numbers go to Claude for coaching, and only when you ask.</p>
-  </div>
+<header class="wrap top">
+  <p class="brand">The Wong Workout</p>
+  <fieldset class="seg theme">
+    <legend class="sr-only">Theme</legend>
+    <label><input type="radio" name="theme" value="system" autocomplete="off" checked> System</label>
+    <label><input type="radio" name="theme" value="light" autocomplete="off"> Light</label>
+    <label><input type="radio" name="theme" value="dark" autocomplete="off"> Dark</label>
+  </fieldset>
 </header>
 
 <main class="wrap">
+  <div class="intro">
+    <h1>Grade your form. Get coached by Claude.</h1>
+    <p class="lede">Your video is tracked on your own device and never uploaded. Only the numbers go to Claude for coaching, and only when you ask.</p>
+  </div>
+
   <section id="setup" class="tool" aria-labelledby="setup-title">
     <h2 id="setup-title" class="sr-only">Set up your grading</h2>
     <form id="setup-form" novalidate>
       <fieldset class="step">
         <legend><span class="num">1</span> Exercise</legend>
-        <div id="exercise-list" class="chips" role="radiogroup"></div>
+        <div class="choice">
+          <p aria-live="polite" aria-atomic="true"><strong id="choice-name"></strong> <span id="choice-meta" class="hint"></span></p>
+          <button id="change" class="ghost" type="button" aria-label="Change exercise" aria-haspopup="dialog">Change</button>
+        </div>
         <p id="filming-tip" class="hint"></p>
       </fieldset>
 
@@ -37,11 +49,11 @@
           <label><input type="radio" name="unit" value="ftin"> ft / in</label>
         </div>
         <div class="row" id="height-cm">
-          <label class="field"><span>Height (cm)</span><input id="cm" name="cm" type="number" inputmode="decimal" min="120" max="230" placeholder="175"></label>
+          <label class="field"><span>Height</span><input id="cm" name="cm" type="number" inputmode="decimal" min="120" max="230" placeholder="e.g. 175" aria-describedby="height-error"></label>
         </div>
         <div class="row" id="height-ftin" hidden>
-          <label class="field"><span>Feet</span><input id="ft" name="ft" type="number" inputmode="numeric" min="4" max="7" placeholder="5"></label>
-          <label class="field"><span>Inches</span><input id="in" name="inches" type="number" inputmode="numeric" min="0" max="11" placeholder="9"></label>
+          <label class="field"><span>Feet</span><input id="ft" name="ft" type="number" inputmode="numeric" min="4" max="7" placeholder="e.g. 5" aria-describedby="height-error"></label>
+          <label class="field"><span>Inches</span><input id="in" name="inches" type="number" inputmode="numeric" min="0" max="11" placeholder="e.g. 9" aria-describedby="height-error"></label>
         </div>
         <p id="height-error" class="error" role="alert"></p>
       </fieldset>
@@ -50,75 +62,84 @@
         <legend><span class="num">3</span> Your video</legend>
         <label id="drop" class="drop">
           <input id="file" type="file" accept="video/*">
-          <strong id="drop-title">Drop your workout video here</strong>
-          <span id="drop-sub">or tap to choose one from your camera roll. 3+ reps, up to 60 seconds.</span>
+          <strong id="drop-title"></strong>
+          <span id="drop-sub"></span>
         </label>
-        <div class="seg" role="radiogroup" aria-label="Accuracy">
-          <label><input type="radio" name="quality" value="best" checked> Best accuracy</label>
-          <label><input type="radio" name="quality" value="fast"> Faster</label>
+        <div class="tracking">
+          <span id="tracking-label">Tracking</span>
+          <div class="seg" role="radiogroup" aria-labelledby="tracking-label" aria-describedby="tracking-hint">
+            <label><input type="radio" name="quality" value="best" checked> Best accuracy</label>
+            <label><input type="radio" name="quality" value="fast"> Faster</label>
+          </div>
+          <p id="tracking-hint" class="hint">Faster checks half as many frames. Use it on older phones.</p>
         </div>
       </fieldset>
 
-      <button id="grade" class="cta" type="submit" disabled>Grade my reps</button>
+      <button id="grade" class="cta" type="submit" disabled></button>
       <p id="setup-error" class="error" role="alert"></p>
     </form>
 
     <aside class="tips" aria-labelledby="tips-title">
       <h2 id="tips-title">Film it right, get it right</h2>
       <ul>
-        <li>Side view for curls, squats and push-ups; straight front or back view for pull-ups.</li>
-        <li>Whole body in frame for the entire set.</li>
-        <li>Phone propped at hip height and still, not handheld.</li>
+        <li>Whole body in frame for the whole clip.</li>
+        <li>Phone propped up and still, not handheld.</li>
         <li>Good light and fitted clothing, so joints are easy to see.</li>
-        <li>At least 3 reps, and no longer than 60 seconds.</li>
+        <li id="length-tip"></li>
       </ul>
     </aside>
   </section>
 
-  <section id="progress" class="progress" hidden aria-live="polite">
-    <p id="progress-label">Loading the AI model…</p>
-    <div class="bar"><div id="progress-fill"></div></div>
-    <p id="progress-detail" class="hint"></p>
+  <section id="progress" class="progress" hidden>
+    <p id="progress-label" aria-live="polite">Loading the AI model…</p>
+    <div id="progress-bar" class="bar" role="progressbar" aria-labelledby="progress-label" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress-fill"></div></div>
+    <p id="progress-detail"></p>
+    <p class="hint">This can take a minute or two. Keep this tab open.</p>
     <button id="cancel" class="ghost" type="button">Cancel</button>
   </section>
 
   <section id="results" class="results" hidden aria-labelledby="results-title">
+    <h2 id="results-title" tabindex="-1"></h2>
     <div class="stage">
       <div class="player">
-        <video id="video" playsinline muted controls></video>
+        <video id="video" aria-label="Your workout video with tracking overlay" playsinline muted controls></video>
         <canvas id="overlay" aria-hidden="true"></canvas>
       </div>
       <div class="actions">
-        <button id="save" class="cta" type="button">Save graded video</button>
-        <button id="again" class="ghost" type="button">Grade another video</button>
+        <button id="save" class="ghost" type="button">Save video</button>
+        <button id="again" class="ghost" type="button"></button>
       </div>
       <p id="save-status" class="hint" aria-live="polite"></p>
     </div>
 
     <div class="report">
-      <h2 id="results-title" class="sr-only">Results</h2>
-      <div class="score-row">
-        <div class="score"><span id="score">–</span><small>form score</small></div>
-        <dl id="stats" class="stats"></dl>
+      <div id="score-section">
+        <div class="score-row">
+          <div class="score"><span id="score">–</span><small>form score</small></div>
+          <dl id="stats" class="stats"></dl>
+        </div>
+        <p id="stats-hint" class="hint"></p>
       </div>
       <ul id="warnings" class="warnings"></ul>
       <div id="checks-section">
         <h3>Form checks</h3>
         <ul id="checks" class="checks"></ul>
+        <p id="trend" class="trend"></p>
       </div>
 
-      <div class="coach" aria-live="polite">
+      <div id="coach-section" class="coach" aria-live="polite">
         <div class="coach-head">
           <h3>Coaching from Claude</h3>
           <button id="coach" class="cta small" type="button">Coach me</button>
         </div>
-        <p id="coach-note" class="hint">Sends only your rep counts, angles and timings. Never your video.</p>
+        <p id="coach-note" class="hint"></p>
+        <p id="coach-error" class="error" role="alert"></p>
         <div id="coach-out"></div>
       </div>
 
-      <div id="reps-section">
-        <h3>Rep by rep</h3>
-        <ol id="reps" class="reps"></ol>
+      <div id="parts-section">
+        <h3 id="parts-title"></h3>
+        <ol id="parts" class="parts"></ol>
       </div>
       <details>
         <summary>Show raw tracking data</summary>
@@ -130,18 +151,41 @@
   <section class="how" aria-labelledby="how-title">
     <h2 id="how-title">How it’s measured</h2>
     <div class="how-grid">
-      <p><strong>Pose tracking.</strong> Google MediaPipe finds 33 body landmarks in every frame, on your device.</p>
-      <p><strong>Reps and tempo.</strong> Counted from the joint-angle curve, with lifting and lowering timed for each rep.</p>
-      <p><strong>Angles.</strong> Measured in the camera plane, so the filming angle matters. Side or rear views are most accurate.</p>
-      <p><strong>Distances.</strong> Scaled from your height using standard body proportions, roughly ±10%.</p>
-      <p><strong>Score.</strong> Each rep starts at 100, and every failed check deducts points. The panel shows the fix.</p>
-      <p><strong>Coaching.</strong> Claude reads only the numbers and writes cues and drills for your weakest points.</p>
+      <p><strong>Pose tracking</strong> Google MediaPipe finds 33 body landmarks in every frame, on your device.</p>
+      <p><strong>Reps and holds</strong> Reps are counted from the joint-angle curve and timed up and down. Holds are timed while you stay in position.</p>
+      <p><strong>Angles</strong> Measured in the camera plane, so film from the angle your exercise asks for.</p>
+      <p><strong>Distances</strong> Scaled from your height using standard body proportions, roughly ±10%.</p>
+      <p><strong>Score</strong> Each rep starts at 100, and every failed check deducts points. A hold loses points for time spent out of form.</p>
+      <p><strong>Coaching</strong> Claude reads only the numbers and writes cues and drills for your weakest points.</p>
     </div>
   </section>
 </main>
 
-<footer class="band foot">
-  <div class="wrap">Not medical advice. Stop if anything hurts.</div>
+<dialog id="picker" class="picker" aria-labelledby="picker-title">
+  <div class="picker-frame">
+    <div class="picker-head">
+      <h2 id="picker-title">Choose an exercise</h2>
+      <button id="picker-close" class="quiet" type="button">Close</button>
+      <input id="picker-search" type="search" maxlength="60" aria-label="Search exercises" placeholder="Search exercises" autocomplete="off" enterkeyhint="go">
+    </div>
+    <div id="picker-body" class="picker-body">
+      <p id="picker-status" class="hint" role="status"></p>
+      <div id="picker-results"></div>
+      <div id="picker-browse">
+        <div id="picker-recent" class="recent">
+          <h3 id="recent-title">Recent</h3>
+          <ul id="picker-recent-list" aria-labelledby="recent-title"></ul>
+        </div>
+        <div class="tab-bar"><div id="picker-tabs" class="tabs" role="tablist" aria-label="Body area"></div></div>
+        <div id="picker-panel" role="tabpanel"></div>
+      </div>
+      <p id="picker-note" class="hint"></p>
+    </div>
+  </div>
+</dialog>
+
+<footer class="wrap">
+  <p class="foot">Not medical advice. Stop if anything hurts.</p>
 </footer>
 
 <script type="module" src="js/app.js"></script>

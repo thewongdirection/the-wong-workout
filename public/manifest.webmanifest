@@ -1,12 +1,12 @@
 {
   "name": "The Wong Workout",
   "short_name": "Wong Workout",
-  "description": "Grade every rep of your workout, then get coached by Claude.",
+  "description": "Grade your workout form, then get coached by Claude.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#1d3fdc",
+  "background_color": "#faf9f7",
+  "theme_color": "#faf9f7",
   "icons": [
     {
       "src": "icons/icon-192.png",

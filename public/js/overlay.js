@@ -1,6 +1,8 @@
-// Draws the skeleton, live joint angle and rep HUD on a canvas over the video.
+// Draws the skeleton, live joint angle and rep or hold HUD on a canvas over the video.
 
 import { sideIndices } from './exercises.js';
+import { GOOD_SCORE } from './report.js';
+import { formatClock } from './units.js';
 
 const BODY_LINKS = [
   [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
@@ -8,6 +10,8 @@ const BODY_LINKS = [
   [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32],
 ];
 const MIN_VIS = 0.5;
+/** Smallest scale at which the labels (15 px at 1) are readable, in on-screen pixels. */
+const MIN_LABEL_SCALE = 0.85;
 
 export const OVERLAY_COLORS = Object.freeze({
   bone: 'rgba(255,255,255,0.85)',
@@ -61,16 +65,27 @@ function focusIndices(exercise, side) {
   return new Set(sides.flatMap((s) => exercise.joints.map((j) => sideIndices(s)[j])));
 }
 
+/** Size of lines and text for a video, so they look the same at any resolution. */
+const videoScale = ({ width, height }) => Math.max(1, Math.min(width, height) / 400);
+
+/** How much to enlarge the text on a canvas that is shown smaller than its video, e.g. on a phone. */
+export function labelZoom(canvas) {
+  const shown = Math.min(canvas.clientWidth / canvas.width, canvas.clientHeight / canvas.height);
+  return shown > 0 ? Math.max(1, MIN_LABEL_SCALE / (videoScale(canvas) * shown)) : 1;
+}
+
 /**
  * @param ctx 2-D context sized to the video's pixel dimensions
  * @param state {frames, analysis, exercise} from a finished analysis
  * @param t current playback time in seconds
+ * @param zoom enlarges the text only (see labelZoom)
  */
-export function drawOverlay(ctx, { frames, analysis, exercise }, t) {
+export function drawOverlay(ctx, { frames, analysis, exercise }, t, zoom = 1) {
   const { width, height } = ctx.canvas;
   const i = frameIndexAt(frames, t);
   const frame = frames[i];
-  const scale = Math.max(1, Math.min(width, height) / 400);
+  const scale = videoScale(ctx.canvas);
+  const textScale = scale * zoom;
   const focus = focusIndices(exercise, analysis.side);
 
   if (frame?.landmarks) {
@@ -96,9 +111,10 @@ export function drawOverlay(ctx, { frames, analysis, exercise }, t) {
       ctx.arc(p.x, p.y, 5 * scale, 0, Math.PI * 2);
       ctx.fill();
     }
-    drawAngleTag(ctx, frame, exercise, analysis, i, scale);
+    drawAngleTag(ctx, frame, exercise, analysis, i, textScale);
   }
-  drawHud(ctx, analysis, t, scale);
+  if (analysis.summary.kind === 'hold') drawPanel(ctx, holdHud(analysis.timeline[i]), textScale);
+  else drawRepHud(ctx, analysis, t, textScale);
 }
 
 function drawAngleTag(ctx, frame, exercise, analysis, i, scale) {
@@ -114,26 +130,40 @@ function drawAngleTag(ctx, frame, exercise, analysis, i, scale) {
   label(ctx, `${exercise.primaryLabel} ${angle}°`, x, y, scale, OVERLAY_COLORS.focus);
 }
 
-function drawHud(ctx, analysis, t, scale) {
+/** HUD lines at one point of a timed hold: time held so far, and whether it is counting. */
+export function holdHud(point) {
+  return [
+    { text: `Hold ${formatClock(point?.heldSec ?? 0)}`, color: OVERLAY_COLORS.text },
+    point?.holding ? { text: 'In position', color: OVERLAY_COLORS.good } : { text: 'Out of position', color: OVERLAY_COLORS.bad },
+  ];
+}
+
+function drawRepHud(ctx, analysis, t, scale) {
   const done = analysis.reps.filter((r) => r.endT <= t);
   const last = done[done.length - 1];
   const pad = 12 * scale;
-  const lines = [`Reps ${done.length}/${analysis.reps.length}`];
-  if (last) lines.push(`Rep ${last.index}: ${last.score}/100`);
+  const lines = [{ text: `Reps ${done.length}/${analysis.reps.length}`, color: OVERLAY_COLORS.text }];
+  if (last) lines.push({ text: `Rep ${last.index}: ${last.score}/100`, color: last.score >= GOOD_SCORE ? OVERLAY_COLORS.good : OVERLAY_COLORS.bad });
+  drawPanel(ctx, lines, scale);
+  // Show the most important fix briefly after a rep that failed a check.
   const cue = cueCheck(last);
+  if (cue && t - last.endT < 1.5) {
+    label(ctx, cue.cue, pad, ctx.canvas.height - pad, scale, OVERLAY_COLORS.bad, ctx.canvas.width - pad * 2);
+  }
+}
+
+/** Lines of {text, color} on a dark panel in the top left corner. */
+function drawPanel(ctx, lines, scale) {
+  const pad = 12 * scale;
   ctx.font = `700 ${18 * scale}px system-ui, sans-serif`;
-  const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + pad * 2;
+  const w = Math.max(...lines.map((l) => ctx.measureText(l.text).width)) + pad * 2;
   const h = lines.length * 24 * scale + pad;
   ctx.fillStyle = OVERLAY_COLORS.panel;
   ctx.fillRect(pad, pad, w, h);
   lines.forEach((l, k) => {
-    ctx.fillStyle = k === 1 ? (last.score >= 80 ? OVERLAY_COLORS.good : OVERLAY_COLORS.bad) : OVERLAY_COLORS.text;
-    ctx.fillText(l, pad * 2, pad + (k + 1) * 24 * scale - 4 * scale);
+    ctx.fillStyle = l.color;
+    ctx.fillText(l.text, pad * 2, pad + (k + 1) * 24 * scale - 4 * scale);
   });
-  // Show the most important fix briefly after a rep that failed a check.
-  if (cue && t - last.endT < 1.5) {
-    label(ctx, cue.cue, pad, ctx.canvas.height - pad, scale, OVERLAY_COLORS.bad, ctx.canvas.width - pad * 2);
-  }
 }
 
 /** Text on a dark panel whose bottom-left is near (x, y), wrapped to maxWidth (panel included). */

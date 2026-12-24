@@ -7,6 +7,7 @@ import {
   COACHING_SCHEMA,
   CoachInputError,
   buildCoachPrompt,
+  hasWork,
   parseJsonReply,
   validateCoachPayload,
   validateCoaching,
@@ -53,7 +54,7 @@ export function createCoachHandler({
       if (err instanceof CoachInputError) return reply(400, { error: 'Invalid analysis data.' });
       throw err;
     }
-    if (payload.repCount === 0) return reply(400, { error: 'No reps to coach yet.' });
+    if (!hasWork(payload)) return reply(400, { error: 'Nothing to coach yet: no reps or holds were found.' });
     await admit();
 
     let response;

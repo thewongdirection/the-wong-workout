@@ -1,4 +1,4 @@
-// Height input handling (pure, unit-tested).
+// Height input, and how times are shown (pure, unit-tested).
 
 export const HEIGHT_RANGE_CM = Object.freeze({ min: 120, max: 230 });
 const CM_PER_INCH = 2.54;
@@ -27,4 +27,18 @@ export function parseHeight({ unit, cm, ft, inches }) {
     return { cm: null, error: `Height should be between ${HEIGHT_RANGE_CM.min} and ${HEIGHT_RANGE_CM.max} cm (about 4′0″–7′6″).` };
   }
   return { cm: Math.round(value * 10) / 10, error: null };
+}
+
+/** A position in a video as shown by its player: 83.9 → "1:23". */
+export function formatClock(sec) {
+  const whole = Math.floor(sec);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
+
+/** A length of time: "0.6s" under ten seconds, then "29s", then "1:12". */
+export function formatDuration(sec) {
+  const tenths = Math.round(sec * 10) / 10;
+  if (tenths < 10) return `${tenths}s`;
+  const whole = Math.round(sec);
+  return whole < 60 ? `${whole}s` : formatClock(whole);
 }

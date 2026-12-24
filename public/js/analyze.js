@@ -1,10 +1,12 @@
-// Turns per-frame pose landmarks into reps, per-rep checks and a session score.
+// Turns per-frame pose landmarks into reps, per-rep checks and a session score
+// (timed holds are graded in holds.js from the same tracked poses).
 // Pure: no DOM, no MediaPipe — just numbers in, numbers out.
 
 import { distance, maxOf, mean, midpoint, minOf, percentile, round, smooth } from './geometry.js';
 import { getExercise, LM, sideIndices } from './exercises.js';
+import { analyzeHold } from './holds.js';
+import { isVisible } from './measures.js';
 
-export const MIN_VISIBILITY = 0.5;
 /** A rep boundary is where movement starts: within this many degrees of the local extreme. */
 const ONSET_TOLERANCE_DEG = 3;
 /** Body length for distance scaling: this percentile of the per-frame lengths, so a few glitched frames can't skew it. */
@@ -12,12 +14,13 @@ const SCALE_PERCENTILE = 0.9;
 /** Standard body proportions as a fraction of standing height (Drillis & Contini). */
 const SHOULDER_TO_ANKLE_FRACTION = 0.779;
 const SHOULDER_TO_HIP_FRACTION = 0.288;
+/** No tracked joint moves faster, or higher in one rep, than this: anything more is a landmark jumping to the wrong place. */
+const MAX_SPEED_CM_S = 1000;
+const MAX_TRAVEL_CM = 300;
 
 const toPixel = (lm, width, height) => ({ x: lm.x * width, y: lm.y * height, v: lm.visibility ?? 1 });
 
-function visibleEnough(points) {
-  return points.every((p) => p && p.v >= MIN_VISIBILITY);
-}
+const visibleEnough = (points) => points.every(isVisible);
 
 /** Pick the body side facing the camera: the one whose key joints are most visible. */
 export function chooseSide(frames, joints) {
@@ -40,7 +43,8 @@ function headPoint(at) {
 
 /**
  * Named pixel points for one frame, or null if the joints this exercise needs
- * aren't visible. The head is optional: `head` is null when it can't be seen.
+ * aren't visible. A side view gives one body side ({ shoulder, elbow, … }), a front
+ * view both ({ L, R }), and then both must be visible. The head is optional: `head` is null when it can't be seen.
  */
 export function posePoints(landmarks, exercise, side, width, height) {
   if (!landmarks) return null;
@@ -126,6 +130,26 @@ function windowStats(series, { start, peak, end }) {
   return { min, max, range: max - min, atPeak: series[peak] };
 }
 
+/** From each rep's turning point to the next rep's (or the end of the extended run after the last rep). */
+function followThroughWindows(series, windows, { extended }) {
+  return windows.map(({ peak, end }, k) => ({ start: peak, peak, end: windows[k + 1]?.peak ?? extendedRunEdge(series, end, 1, extended) }));
+}
+
+/**
+ * The angle series and thresholds as findReps expects them: starting extended.
+ * An exercise that starts flexed (overhead press, raise, deadlift) is the same
+ * cycle seen in the mirror, so its angles are measured down from 180° instead.
+ */
+function countable(exercise, primary) {
+  const { extended, flexed } = exercise.count;
+  if (!exercise.startsFlexed) return { series: primary, thresholds: exercise.count, toAngles: (rest, turn) => ({ minPrimary: turn, maxPrimary: rest }) };
+  return {
+    series: primary.map((v) => 180 - v),
+    thresholds: { extended: 180 - flexed, flexed: 180 - extended },
+    toAngles: (rest, turn) => ({ minPrimary: 180 - rest, maxPrimary: 180 - turn }),
+  };
+}
+
 /**
  * Centimetres per pixel, from the user's height and how long a body chain
  * (shoulder–hip–knee–ankle, else shoulder–hip) looks when most stretched out.
@@ -140,7 +164,7 @@ export function estimateScale(poses, heightCm, exercise) {
       poses.flatMap((pose) =>
         pose ? sides.map((s) => {
           const p = s ? pose[s] : pose;
-          return keys.every((k) => p[k] && p[k].v >= MIN_VISIBILITY) ? chain(p, keys) : NaN;
+          return keys.every((k) => isVisible(p[k])) ? chain(p, keys) : NaN;
         }) : [],
       ),
       SCALE_PERCENTILE,
@@ -160,11 +184,12 @@ function trackStats(trackY, times, win, cmPerPx) {
     const dt = times[i] - times[i - 1];
     const dy = trackY[i] - trackY[i - 1];
     if (dt > 0 && Number.isFinite(dy)) {
-      const speed = Math.abs(dy) / dt;
-      if (!(speed <= peakSpeed)) peakSpeed = speed;
+      const speed = (Math.abs(dy) / dt) * cmPerPx;
+      if (speed <= MAX_SPEED_CM_S && !(speed <= peakSpeed)) peakSpeed = speed;
     }
   }
-  return { travelCm: (maxOf(ys) - minOf(ys)) * cmPerPx, peakSpeedCmS: peakSpeed * cmPerPx };
+  const travel = (maxOf(ys) - minOf(ys)) * cmPerPx;
+  return { travelCm: travel <= MAX_TRAVEL_CM ? travel : null, peakSpeedCmS: peakSpeed };
 }
 
 /**
@@ -183,6 +208,9 @@ function gradeRep(exercise, rep) {
 }
 
 /**
+ * Analyse one set. Rep exercises return `reps` and a rep summary; timed holds return
+ * `holds` and a summary with `kind: 'hold'` (see README, "Result of a timed hold").
+ *
  * @param {{frames: {t: number, landmarks: {x:number,y:number,visibility?:number}[]|null}[],
  *          width: number, height: number, exerciseId: string, heightCm?: number}} input
  */
@@ -191,43 +219,68 @@ export function analyzeSession({ frames, width, height, exerciseId, heightCm }) 
   const side = exercise.bilateral ? 'both' : chooseSide(frames, exercise.joints);
   const poses = frames.map((f) => posePoints(f.landmarks, exercise, side, width, height));
   const times = frames.map((f) => f.t);
-  const context = { facing: estimateFacing(poses, exercise) };
+  const context = { facing: estimateFacing(poses, exercise), heightPerPx: estimateScale(poses, 1, exercise) };
 
-  const primary = smooth(poses.map((p) => (p ? exercise.primary(p) : NaN)));
-  const metricSeries = Object.fromEntries(
-    Object.entries(exercise.metrics).map(([k, fn]) => [k, smooth(poses.map((p) => (p ? fn(p, context) : NaN)))]),
-  );
-  const trackY = smooth(poses.map((p) => (p ? exercise.trackPoint(p).y : NaN)));
+  const measureAll = (measures) =>
+    Object.fromEntries(Object.entries(measures).map(([k, fn]) => [k, smooth(poses.map((p) => (p ? fn(p, context) : NaN)))]));
+  const { primary } = measureAll({ primary: exercise.primary });
+  const metrics = measureAll(exercise.metrics);
   const cmPerPx = estimateScale(poses, heightCm, exercise);
+  const coverage = frames.length ? poses.filter(Boolean).length / frames.length : 0;
 
-  const windows = repWindows(primary, findReps(primary, exercise.count), exercise.count);
+  const session = {
+    exerciseId,
+    side,
+    facing: context.facing,
+    cmPerPx,
+    coverage,
+    durationSec: times.length ? times[times.length - 1] - times[0] : 0,
+  };
+
+  if (exercise.mode === 'hold') {
+    const { holds, summary, heldSecAt } = analyzeHold(exercise, metrics, times);
+    return {
+      ...session,
+      holds,
+      summary,
+      timeline: times.map((t, i) => ({
+        t,
+        angle: round(primary[i]),
+        holding: holds.some((h) => t >= h.startT && t <= h.endT),
+        heldSec: round(heldSecAt(t), 1),
+      })),
+      warnings: [...trackingWarnings(exercise, coverage), ...holdWarnings(exercise, holds)],
+    };
+  }
+
+  const trackY = smooth(poses.map((p) => (p ? exercise.trackPoint(p).y : NaN)));
+  const { series, thresholds, toAngles } = countable(exercise, primary);
+  const windows = repWindows(series, findReps(series, thresholds), thresholds);
+  const followThrough = measureAll(exercise.followThrough ?? {});
+  const followWindows = followThroughWindows(series, windows, thresholds);
+  const statsOver = (measured, win) => Object.fromEntries(Object.entries(measured).map(([k, s]) => [k, windowStats(s, win)]));
+
   const reps = windows.map((win, i) => {
     const firstHalf = times[win.peak] - times[win.start];
     const secondHalf = times[win.end] - times[win.peak];
+    // The resting end of the range must be reached both before and after the turn.
+    const rest = Math.min(maxOf(series.slice(win.start, win.peak + 1)), maxOf(series.slice(win.peak, win.end + 1)));
     const rep = {
       index: i + 1,
       startT: times[win.start],
       peakT: times[win.peak],
       endT: times[win.end],
-      minPrimary: primary[win.peak],
-      // Extension must be reached both before and after the peak.
-      maxPrimary: Math.min(maxOf(primary.slice(win.start, win.peak + 1)), maxOf(primary.slice(win.peak, win.end + 1))),
+      ...toAngles(rest, series[win.peak]),
       concentricSec: exercise.concentricFirst ? firstHalf : secondHalf,
       eccentricSec: exercise.concentricFirst ? secondHalf : firstHalf,
-      metrics: Object.fromEntries(Object.entries(metricSeries).map(([k, s]) => [k, windowStats(s, win)])),
+      metrics: { ...statsOver(metrics, win), ...statsOver(followThrough, followWindows[i]) },
       ...trackStats(trackY, times, win, cmPerPx),
     };
     return { ...rep, ...gradeRep(exercise, rep) };
   });
 
-  const tracked = poses.filter(Boolean).length;
   return {
-    exerciseId,
-    side,
-    facing: context.facing,
-    cmPerPx,
-    coverage: frames.length ? tracked / frames.length : 0,
-    durationSec: times.length ? times[times.length - 1] - times[0] : 0,
+    ...session,
     reps,
     summary: summarize(exercise, reps),
     timeline: frames.map((f, i) => ({
@@ -235,7 +288,7 @@ export function analyzeSession({ frames, width, height, exerciseId, heightCm }) 
       angle: round(primary[i]),
       repsDone: reps.filter((r) => r.endT <= f.t).length,
     })),
-    warnings: buildWarnings(frames.length ? tracked / frames.length : 0, reps.length, cmPerPx, heightCm),
+    warnings: [...trackingWarnings(exercise, coverage), ...repWarnings(exercise, reps.length, cmPerPx, heightCm)],
   };
 }
 
@@ -259,11 +312,24 @@ export function summarize(exercise, reps) {
   };
 }
 
-function buildWarnings(coverage, repCount, cmPerPx, heightCm) {
+function trackingWarnings(exercise, coverage) {
+  if (coverage >= 0.6) return [];
+  return [
+    'Your body was only tracked in part of the video. Make sure your whole body is in frame and well lit.',
+    ...(exercise.lying ? ['Lying positions are harder to track. Raise the camera a little, use a plain floor and wear clothes that stand out from the mat.'] : []),
+  ];
+}
+
+/** Said on the results screen, where the filming tip itself is out of sight. */
+const filmedAsShown = ({ view }) => `you filmed from the ${view}, as shown in step 1`;
+
+function repWarnings(exercise, repCount, cmPerPx, heightCm) {
   const w = [];
-  if (coverage < 0.6) w.push('Your body was only tracked in part of the video. Make sure your whole body is in frame and well lit.');
-  if (repCount === 0) w.push('No complete reps were found. Check you picked the right exercise and the camera angle matches the filming tip.');
-  else if (repCount < 3) w.push('Fewer than 3 reps were found; scores are more reliable with 3 or more.');
+  if (repCount === 0) w.push(`No complete reps were found. Check that you picked the right exercise and that ${filmedAsShown(exercise)}.`);
+  else if (repCount < 3) w.push(`Only ${repCount} ${repCount === 1 ? 'rep' : 'reps'} found. Scores are more reliable with 3 or more.`);
   if (heightCm && !cmPerPx && repCount > 0) w.push('Distances could not be measured because not enough of your body was visible.');
   return w;
 }
+
+const holdWarnings = (exercise, holds) =>
+  (holds.length ? [] : [`No hold was found. Check that you picked the right exercise, held it for more than a second, and that ${filmedAsShown(exercise)}.`]);

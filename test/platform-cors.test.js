@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { coachUrl, requestCoaching, saveFile } from '../public/js/platform.js';
+import { coachErrorText, coachUrl, requestCoaching, saveFile } from '../public/js/platform.js';
 import { recordAnnotatedVideo } from '../public/js/recorder.js';
 import { createCoachEndpoint } from '../server/http.js';
 import { corsHeaders, parseOrigins } from '../server/http-shared.js';
@@ -36,6 +36,16 @@ describe('coach client', () => {
   it('copes with a non-JSON error body', async () => {
     const fetchImpl = async () => ({ ok: false, status: 502, json: async () => { throw new Error('html'); } });
     await assert.rejects(requestCoaching({}, { fetchImpl }), /Coaching failed \(502\)/);
+  });
+
+  it('passes on when to try again, and otherwise says only that coaching is unavailable', async () => {
+    const shown = async (fetchImpl) => coachErrorText(await requestCoaching({}, { fetchImpl }).then(assert.fail, (err) => err));
+    assert.equal(await shown(async () => jsonResponse(429, { error: 'Try again in a minute.' })), 'Try again in a minute.');
+    const unavailable = /^Coaching isn’t available right now\./;
+    assert.match(await shown(async () => jsonResponse(500, { error: 'The coach is not configured on this server.' })), unavailable);
+    assert.match(await shown(async () => jsonResponse(429, {})), unavailable);
+    assert.match(await shown(async () => { throw new TypeError('Failed to fetch'); }), unavailable);
+    assert.match(await shown(async () => jsonResponse(200, { coaching: null })), unavailable);
   });
 
   it('rejects a malformed success reply', async () => {

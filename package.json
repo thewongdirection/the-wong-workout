@@ -2,7 +2,7 @@
   "name": "the-wong-workout",
   "version": "0.1.0",
   "private": true,
-  "description": "Grade every rep of your workout in the browser, then get coaching from Claude.",
+  "description": "Grade your workout form in the browser, then get coached by Claude.",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -17,7 +17,6 @@
   "dependencies": {
     "@anthropic-ai/sdk": "1.20.0",
     "@fontsource/archivo": "5.3.0",
-    "@fontsource/archivo-black": "5.3.0",
     "@mediapipe/tasks-vision": "1.2.3"
   },
   "devDependencies": {
