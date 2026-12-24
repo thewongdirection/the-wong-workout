@@ -7,14 +7,14 @@ import { addRecent, choiceMeta, cleanRecent, knownExerciseId } from './exercise-
 import { getExercise } from './exercises.js';
 import { drawOverlay, labelZoom } from './overlay.js';
 import { initPicker } from './picker.js';
-import { coachErrorText, requestCoaching, saveFile } from './platform.js';
+import { coachErrorText, defaultQuality, keepScreenOn, requestCoaching, saveFile } from './platform.js';
 import { loadPrefs, savePrefs } from './prefs.js';
 import { extensionFor, recordAnnotatedVideo } from './recorder.js';
 import { describeResults } from './report.js';
 import { renderCoaching, renderReport } from './results.js';
 import { initTheme } from './theme.js';
 import { parseHeight } from './units.js';
-import { loadVideo } from './video.js';
+import { fitWithin, loadVideo, MAX_OUTPUT_SIDE, unloadVideo } from './video.js';
 import { wordingFor } from './wording.js';
 
 const state = {
@@ -23,6 +23,7 @@ const state = {
   recent: [],
   file: null,
   videoUrl: null,
+  tracking: null, // the quality chosen by hand, if any
   abort: null, // AbortController for grading in progress
   // The results on screen. `session` is aborted when they go away (reset), so any
   // coaching request or video render started for them stops or is ignored.
@@ -39,7 +40,7 @@ const state = {
 function saveSetup() {
   const form = $('setup-form');
   savePrefs({
-    exercise: state.choice.id, recent: state.recent, unit: form.unit.value, quality: form.quality.value,
+    exercise: state.choice.id, recent: state.recent, unit: form.unit.value, tracking: state.tracking,
     cm: $('cm').value, ft: $('ft').value, inches: $('in').value,
   });
 }
@@ -136,6 +137,7 @@ async function grade(event) {
   state.abort = new AbortController();
   const { signal } = state.abort;
   goTo('progress', 'cancel');
+  const allowSleep = keepScreenOn();
   setProgress('Loading the AI model…', 0, 'Downloaded once, then cached by your browser.');
 
   try {
@@ -144,17 +146,20 @@ async function grade(event) {
       setProgress('Loading the AI model…', total ? got / total : 0, total ? `${mb(got)} of ${mb(total)} MB` : `${mb(got)} MB`);
     }, signal);
 
-    const video = $('video');
     if (state.videoUrl) URL.revokeObjectURL(state.videoUrl);
     state.videoUrl = URL.createObjectURL(state.file);
-    await loadVideo(video, state.videoUrl, { signal });
+    await loadVideo($('scan'), state.videoUrl, { signal });
 
     setProgress(tracking, 0);
-    const frames = await tracker.track(video, {
+    const frames = await tracker.track($('scan'), {
       fps: QUALITY[quality].fps,
       signal,
       onProgress: (f) => setProgress(tracking, f, `${Math.round(f * 100)}%`),
     });
+
+    unloadVideo($('scan')); // phones may only decode one large video at a time
+    const video = $('video');
+    await loadVideo(video, state.videoUrl, { signal });
 
     state.frames = frames;
     state.exercise = exercise;
@@ -168,6 +173,8 @@ async function grade(event) {
     $('grade').focus();
     if (err?.name !== 'AbortError') $('setup-error').textContent = err?.message || 'Something went wrong while grading.';
   } finally {
+    unloadVideo($('scan'));
+    allowSleep();
     state.abort = null;
   }
 }
@@ -186,8 +193,7 @@ function renderResults() {
 
   const video = $('video');
   const canvas = $('overlay');
-  canvas.width = video.videoWidth;
-  canvas.height = video.videoHeight;
+  Object.assign(canvas, fitWithin(video, MAX_OUTPUT_SIDE));
   video.currentTime = 0;
   goTo('results', 'results-title');
   startOverlayLoop();
@@ -309,8 +315,9 @@ initTheme();
   const prefs = loadPrefs();
   const form = $('setup-form');
   state.recent = cleanRecent(prefs.recent);
+  state.tracking = ['best', 'fast'].includes(prefs.tracking) ? prefs.tracking : null;
   setChoice(knownExerciseId(prefs.exercise));
-  for (const [name, value] of [['unit', prefs.unit], ['quality', prefs.quality]]) {
+  for (const [name, value] of [['unit', prefs.unit], ['quality', state.tracking ?? defaultQuality()]]) {
     const input = value && form.querySelector(`input[name="${name}"][value="${CSS.escape(value)}"]`);
     if (input) input.checked = true;
   }
@@ -328,6 +335,7 @@ initTheme();
   });
   form.addEventListener('change', (e) => {
     if (e.target.name === 'unit') updateUnit();
+    if (e.target.name === 'quality') state.tracking = e.target.value;
   });
   for (const id of ['cm', 'ft', 'in']) $(id).addEventListener('input', readHeight);
   $('file').addEventListener('change', (e) => setFile(e.target.files?.[0]));

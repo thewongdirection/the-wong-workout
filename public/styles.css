@@ -156,6 +156,8 @@ input::-webkit-search-cancel-button{filter:grayscale(1)}
 
 /* ---------- progress ---------- */
 .progress{padding-block:var(--space-m) var(--space-l);display:grid;gap:var(--space-s);max-width:40rem}
+#scan{max-width:100%;max-height:32vh;border-radius:var(--radius);justify-self:start}
+#scan:not([src]){display:none}
 #progress-label{font-weight:800;font-size:1.25rem;letter-spacing:-.01em}
 .bar,.meter{height:.625rem;border:1px solid var(--line-strong);background:var(--surface);border-radius:999px;overflow:hidden}
 #progress-fill{height:100%;width:0;background:var(--ink)}
