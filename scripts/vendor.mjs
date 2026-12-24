@@ -24,7 +24,6 @@ const COPIES = [
   ['@mediapipe/tasks-vision/wasm/vision_wasm_internal.wasm', 'wasm/vision_wasm_internal.wasm'],
   // Only the Latin subsets and weights that styles.css declares.
   ...['400', '600', '800'].map((w) => [`@fontsource/archivo/files/archivo-latin-${w}-normal.woff2`, `fonts/archivo-latin-${w}-normal.woff2`]),
-  ['@fontsource/archivo-black/files/archivo-black-latin-400-normal.woff2', 'fonts/archivo-black-latin-400-normal.woff2'],
 ];
 
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');

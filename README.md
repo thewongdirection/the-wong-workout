@@ -27,6 +27,7 @@ video ──► MediaPipe Pose (in browser) ──► 33 landmarks / frame
 | `public/js/models.js` | The pose models (source URL, SHA-256, size) and the part files each is stored as. A model over 20 MiB is split into parts so no file exceeds Cloudflare's 25 MiB static-file limit; `pose.js` downloads and joins them. |
 | `public/js/video.js` | `<video>` helpers: loading, reading the duration (including WebM files that report none), cancellable seeking with a timeout. |
 | `public/js/overlay.js`, `recorder.js` | Skeleton/HUD drawing and "Save graded video" (MediaRecorder). |
+| `public/js/theme-boot.js`, `theme.js` | System/Light/Dark choice: the first applies a saved choice before first paint, the second runs the switch. All colours are tokens at the top of `public/styles.css`. |
 | `public/js/platform.js` | The app's only I/O seam: calls the coach API (same-origin, or a configured URL for mobile builds) and saves files. |
 | `server/coach-handler.js` | Validates input, calls the Claude API (`claude-opus-5-5`, structured JSON output, server-side refusal fallback on models that support it), and validates the reply. |
 | `server/http-shared.js` | The platform-neutral `/api/coach` logic shared by every host: security headers, body-size limit, CORS, client-address keys, status codes and error bodies. |
@@ -159,4 +160,4 @@ The suite drives the analysis with synthetic pose data (clean reps, partial rang
 
 ## Credits
 
-Pose tracking by [MediaPipe](https://developers.google.com/mediapipe) (Apache 2.0). Archivo and Archivo Black fonts by the Archivo Project Authors (SIL Open Font License 1.1), via [Fontsource](https://fontsource.org). Coaching by [Claude](https://www.anthropic.com/claude). See `THIRD_PARTY_NOTICES.md`.
+Pose tracking by [MediaPipe](https://developers.google.com/mediapipe) (Apache 2.0). Archivo font by the Archivo Project Authors (SIL Open Font License 1.1), via [Fontsource](https://fontsource.org). Coaching by [Claude](https://www.anthropic.com/claude). See `THIRD_PARTY_NOTICES.md`.

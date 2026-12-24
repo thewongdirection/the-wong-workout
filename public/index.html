@@ -5,22 +5,31 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The Wong Workout</title>
 <meta name="description" content="Grade every rep of your workout in your browser, then get coaching from Claude.">
-<meta name="theme-color" content="#1d3fdc">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf9f7" data-scheme="light">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101113" data-scheme="dark">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
+<script src="js/theme-boot.js"></script>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header class="band">
-  <div class="wrap top">
-    <p class="brand">The Wong Workout</p>
-    <h1>Grade every rep. Get coached by Claude.</h1>
-    <p class="lede">Your video is tracked on your own device and never uploaded. Only the rep numbers go to Claude for coaching, and only when you ask.</p>
-  </div>
+<header class="wrap top">
+  <p class="brand">The Wong Workout</p>
+  <fieldset class="seg theme">
+    <legend class="sr-only">Theme</legend>
+    <label><input type="radio" name="theme" value="system" autocomplete="off" checked> System</label>
+    <label><input type="radio" name="theme" value="light" autocomplete="off"> Light</label>
+    <label><input type="radio" name="theme" value="dark" autocomplete="off"> Dark</label>
+  </fieldset>
 </header>
 
 <main class="wrap">
+  <div class="intro">
+    <h1>Grade every rep. Get coached by Claude.</h1>
+    <p class="lede">Your video is tracked on your own device and never uploaded. Only the rep numbers go to Claude for coaching, and only when you ask.</p>
+  </div>
+
   <section id="setup" class="tool" aria-labelledby="setup-title">
     <h2 id="setup-title" class="sr-only">Set up your grading</h2>
     <form id="setup-form" novalidate>
@@ -130,18 +139,18 @@
   <section class="how" aria-labelledby="how-title">
     <h2 id="how-title">How it’s measured</h2>
     <div class="how-grid">
-      <p><strong>Pose tracking.</strong> Google MediaPipe finds 33 body landmarks in every frame, on your device.</p>
-      <p><strong>Reps and tempo.</strong> Counted from the joint-angle curve, with lifting and lowering timed for each rep.</p>
-      <p><strong>Angles.</strong> Measured in the camera plane, so the filming angle matters. Side or rear views are most accurate.</p>
-      <p><strong>Distances.</strong> Scaled from your height using standard body proportions, roughly ±10%.</p>
-      <p><strong>Score.</strong> Each rep starts at 100, and every failed check deducts points. The panel shows the fix.</p>
-      <p><strong>Coaching.</strong> Claude reads only the numbers and writes cues and drills for your weakest points.</p>
+      <p><strong>Pose tracking</strong> Google MediaPipe finds 33 body landmarks in every frame, on your device.</p>
+      <p><strong>Reps and tempo</strong> Counted from the joint-angle curve, with lifting and lowering timed for each rep.</p>
+      <p><strong>Angles</strong> Measured in the camera plane, so the filming angle matters. Side or rear views are most accurate.</p>
+      <p><strong>Distances</strong> Scaled from your height using standard body proportions, roughly ±10%.</p>
+      <p><strong>Score</strong> Each rep starts at 100, and every failed check deducts points. The panel shows the fix.</p>
+      <p><strong>Coaching</strong> Claude reads only the numbers and writes cues and drills for your weakest points.</p>
     </div>
   </section>
 </main>
 
-<footer class="band foot">
-  <div class="wrap">Not medical advice. Stop if anything hurts.</div>
+<footer class="wrap">
+  <p class="foot">Not medical advice. Stop if anything hurts.</p>
 </footer>
 
 <script type="module" src="js/app.js"></script>
