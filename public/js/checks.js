@@ -41,6 +41,9 @@ export const controlledLowering = (sec, check) => ({
   ...check,
   test: atLeast((r) => r.eccentricSec, sec, 's'),
 });
+/** The same check where the return isn't always downward: rows, machines, reaches. */
+export const controlledReturn = (sec, check) =>
+  controlledLowering(sec, { label: 'Controlled return', cue: `Take ${atLeastSeconds(sec)} on the way back; don’t let the weight pull you.`, ...check });
 
 // ---------- straight body line (metric `hipOffset`), for reps and holds ----------
 const SAG = { id: 'no_sag', label: 'Hips level (not dropped)', cue: 'Brace your core and squeeze your glutes. Your hips are sagging.' };

@@ -98,9 +98,9 @@ export const legPress = pattern({ depth: 100, lockout: 155, lowerSec: 1 }, (o) =
   trackPoint: (p) => p.knee,
   metrics: {},
   checks: [
-    C.closesTo(o.depth, { id: 'depth', label: 'Depth', weight: 40, cue: 'Lower until your knees are bent to about 90°.' }),
+    C.closesTo(o.depth, { id: 'depth', label: 'Depth', weight: 40, cue: 'Let your knees bend to about 90° on every rep.' }),
     C.lockout(o.lockout, { weight: 30, cue: 'Press until your legs are nearly straight, without snapping your knees.' }),
-    controlledDescent(o.lowerSec, 30),
+    C.controlledReturn(o.lowerSec, { weight: 30 }),
   ],
 }));
 
@@ -130,7 +130,7 @@ export const legCurl = pattern({ extension: 150, squeeze: 85, hipDrift: 15, lowe
     C.closesTo(o.squeeze, { id: 'full_squeeze', label: 'Full squeeze', weight: 35, cue: 'Curl your heels as close to your glutes as you can.' }),
     C.opensTo(o.extension, { id: 'full_extension', label: 'Full extension', weight: 20, cue: 'Straighten your legs fully between reps.' }),
     C.staysStill('hip', o.hipDrift, { id: 'hips_still', label: 'Hips still', weight: 20, cue: 'Keep your hips pressed into the pad; don’t let them lift.' }),
-    C.controlledLowering(o.lowerSec, { weight: 25 }),
+    C.controlledReturn(o.lowerSec, { weight: 25 }),
   ],
 }));
 
@@ -230,7 +230,7 @@ export const legReach = pattern({ reach: 155, tuck: 105, torsoDrift: 12, lowerSe
     C.opensTo(o.reach, { id: 'full_reach', label: 'Full reach', weight: 35, cue: 'Reach your leg long until your hip is fully open.' }),
     C.closesTo(o.tuck, { id: 'full_return', label: 'Full return', weight: 20, cue: 'Bring your knee back over (or under) your hip every rep.' }),
     C.staysStill('torso', o.torsoDrift, { id: 'trunk_still', label: 'Trunk still', weight: 25, cue: 'Brace your middle so only your arm and leg move.' }),
-    C.controlledLowering(o.lowerSec, { weight: 20, cue: 'Move slowly both ways; don’t swing the leg.' }),
+    C.controlledReturn(o.lowerSec, { weight: 20, cue: 'Move slowly both ways; don’t swing the leg.' }),
   ],
 }));
 

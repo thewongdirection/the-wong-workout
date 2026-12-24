@@ -31,7 +31,7 @@ const LYING_TIP = 'Lying positions are harder to track: use good light and a pla
  * so a typo in the catalogue fails at once instead of being ignored.
  */
 export function buildExercise(entry, area, group) {
-  const { pattern: patternId, options = {}, maturity = 'beta', aliases = [], equipment = null, lying = false, alternating = false } = entry;
+  const { pattern: patternId, options = {}, maturity = 'beta', aliases = [], equipment = null, phases = ['up', 'down'], lying = false, alternating = false } = entry;
   const mode = Object.hasOwn(HOLD_PATTERNS, patternId) ? 'hold' : 'reps';
   const patterns = mode === 'hold' ? HOLD_PATTERNS : REP_PATTERNS;
   if (!Object.hasOwn(patterns, patternId)) throw new Error(`${entry.id}: unknown pattern ${patternId}`);
@@ -52,6 +52,7 @@ export function buildExercise(entry, area, group) {
     setup: lying ? `${entry.setup} ${LYING_TIP}` : entry.setup,
     aliases,
     equipment,
+    phases: Object.freeze(phases),
     lying,
     alternating,
     maturity,

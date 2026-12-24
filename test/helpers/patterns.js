@@ -112,7 +112,7 @@ export const REP_SETS = {
   legPress: {
     exercise: 'legpress', rest: 170, turn: 85,
     pose: (knee) => sideView(stand({ knee })),
-    faults: { depth: { turn: 118 }, lockout: { rest: 150 }, controlled_descent: { fast: true } },
+    faults: { depth: { turn: 118 }, lockout: { rest: 150 }, controlled_lowering: { fast: true } },
   },
   legExtension: {
     exercise: 'legextension', rest: 90, turn: 170,

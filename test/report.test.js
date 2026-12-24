@@ -79,7 +79,7 @@ describe('rep report', () => {
   const r = report(squat, squats(3), 178);
 
   it('has the rep stats, one part per rep, and no trend', () => {
-    assert.deepEqual(r.stats.map(([label]) => label), ['Reps', 'Lift / lower', 'Travel per rep', 'Peak speed']);
+    assert.deepEqual(r.stats.map(([label]) => label), ['Reps', 'Up / down', 'Travel per rep', 'Peak speed']);
     assert.equal(r.stats[0][1], '3');
     assert.match(r.stats[2][1], /^\d+ cm$/);
     assert.equal(r.statsHint, null);
@@ -88,9 +88,19 @@ describe('rep report', () => {
     assert.equal(r.trend, null);
   });
 
+  it('names the two halves of a rep after what the exercise does', () => {
+    const [stat, detail] = ['latpulldown', 'legpress', 'seatedcablerow'].map(getExercise).reduce(([stats, details], exercise) => {
+      const { stats: s, parts } = describeResults(analyze(squat, squats(3)), exercise);
+      return [[...stats, s[1][0]], [...details, parts[0].detail]];
+    }, [[], []]);
+    assert.deepEqual(stat, ['Down / up', 'Out / in', 'In / out']);
+    assert.match(detail[0], /s down · \d\.\ds up/);
+    assert.match(detail[1], /s out · \d\.\ds in/);
+  });
+
   it('without a height, leaves distance and speed out and says how to get them', () => {
     const { stats, statsHint } = report(squat, squats(3));
-    assert.deepEqual(stats.map(([label]) => label), ['Reps', 'Lift / lower']);
+    assert.deepEqual(stats.map(([label]) => label), ['Reps', 'Up / down']);
     assert.match(statsHint, /^Add your height/);
   });
 
