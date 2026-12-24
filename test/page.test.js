@@ -43,6 +43,20 @@ describe('page and scripts stay in step', () => {
     for (const id of refs) assert.equal(timesInPage(html, id), 1, `#${id}`);
   });
 
+  it('preloads exactly the scripts the page starts with', async () => {
+    const needed = new Set();
+    const visit = async (file) => {
+      if (needed.has(file)) return;
+      needed.add(file);
+      const source = await read(file);
+      for (const [, from] of source.matchAll(/^(?:import|export)\b[^;]*?from '(\.[^']+)'/gm)) await visit(path.posix.join(path.posix.dirname(file), from));
+    };
+    await visit('js/app.js');
+    const listed = [...(await read('index.html')).matchAll(/rel="modulepreload" href="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual([...listed].sort(), [...needed].sort());
+    assert.ok(!listed.includes('js/pose.js')); // loaded once there is a video
+  });
+
   it('describes the faster tracking as it is', async () => {
     assert.ok((await read('index.html')).includes('Faster checks half as many frames.'));
     assert.equal(QUALITY.fast.fps, QUALITY.best.fps / 2);

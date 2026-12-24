@@ -29,14 +29,15 @@ export const MODELS = Object.freeze({
 
 /**
  * The files a model is stored as, in order, each with its byte range in the
- * whole model: [{file, start, end}]. A model that fits in one part keeps its
- * own name; a larger one becomes name.part1.task, name.part2.task, … (the .task
+ * whole model: [{file, start, end}]. Names carry the start of the model's hash,
+ * because browsers keep these files for a year: a new model needs a new name.
+ * A model larger than one part becomes ….part1.task, ….part2.task, … (the .task
  * extension is kept so every host serves the parts like the whole model).
  */
-export function modelParts({ name, bytes }, partBytes = MAX_PART_BYTES) {
+export function modelParts({ name, bytes, sha256 }, partBytes = MAX_PART_BYTES) {
   const count = Math.max(1, Math.ceil(bytes / partBytes));
-  if (count === 1) return [{ file: name, start: 0, end: bytes }];
-  const stem = name.replace(/\.task$/, '');
+  const stem = `${name.replace(/\.task$/, '')}.${sha256.slice(0, 8)}`;
+  if (count === 1) return [{ file: `${stem}.task`, start: 0, end: bytes }];
   return Array.from({ length: count }, (_, i) => ({
     file: `${stem}.part${i + 1}.task`,
     start: i * partBytes,

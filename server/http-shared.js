@@ -42,7 +42,7 @@ export const SECURITY_HEADERS = Object.freeze({
 });
 
 /** Cache rule for public/vendor/: pinned, versioned files that never change in place. */
-export const VENDOR_CACHE_CONTROL = 'public, max-age=604800, immutable';
+export const VENDOR_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 
 /** Four decimal octets with no leading zeros, so each address has one spelling. */
 function isIPv4(ip) {

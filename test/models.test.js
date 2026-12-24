@@ -9,7 +9,7 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { MAX_ASSET_BYTES, MAX_PART_BYTES, MODELS, modelParts } from '../public/js/models.js';
 import { QUALITY, concatBytes, fetchModel, fetchWithProgress, modelUrls } from '../public/js/pose.js';
-import { oversizedFiles, splitModel, staleModelFiles } from '../scripts/vendor.mjs';
+import { FONTS_DIR, oversizedFiles, RUNTIME_DIR, splitModel, staleModelFiles } from '../scripts/vendor.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -47,13 +47,13 @@ function fakeFetch(files, { chunk = 1000, withLength = true, encoding, status = 
 
 describe('model manifest', () => {
   it('keeps a small model as one file under its own name', () => {
-    assert.deepEqual(modelParts(MODELS.full), [{ file: 'pose_landmarker_full.task', start: 0, end: MODELS.full.bytes }]);
+    assert.deepEqual(modelParts(MODELS.full), [{ file: 'pose_landmarker_full.5134a3aa.task', start: 0, end: MODELS.full.bytes }]);
   });
 
   it('splits the heavy model into contiguous .task parts, each under the 25 MiB asset limit', () => {
     const parts = modelParts(MODELS.heavy);
     assert.ok(MODELS.heavy.bytes > MAX_ASSET_BYTES, 'the heavy model is what needs splitting');
-    assert.deepEqual(parts.map((p) => p.file), ['pose_landmarker_heavy.part1.task', 'pose_landmarker_heavy.part2.task']);
+    assert.deepEqual(parts.map((p) => p.file), ['pose_landmarker_heavy.64437af8.part1.task', 'pose_landmarker_heavy.64437af8.part2.task']);
     assert.equal(parts[0].start, 0);
     assert.equal(parts.at(-1).end, MODELS.heavy.bytes);
     for (const [i, p] of parts.entries()) {
@@ -63,7 +63,7 @@ describe('model manifest', () => {
   });
 
   it('splits at exact multiples without an empty last part', () => {
-    assert.deepEqual(modelParts({ name: 'm.task', bytes: 20 }, 10).map((p) => [p.file, p.end - p.start]), [['m.part1.task', 10], ['m.part2.task', 10]]);
+    assert.deepEqual(modelParts({ name: 'm.task', bytes: 20, sha256: '0123456789ab' }, 10).map((p) => [p.file, p.end - p.start]), [['m.01234567.part1.task', 10], ['m.01234567.part2.task', 10]]);
   });
 
   it('round-trips: splitting then joining reproduces the original bytes', () => {
@@ -77,6 +77,15 @@ describe('model manifest', () => {
 });
 
 describe('vendor script and pose.js agree', () => {
+  // These files are cached for a year, so an old name must never serve a new version.
+  it('the app uses the runtime and font folders of the installed versions', async () => {
+    const pose = await readFile(path.join(PUBLIC, 'js', 'pose.js'), 'utf8');
+    assert.ok(pose.includes(`'../vendor/${RUNTIME_DIR}/vision_bundle.mjs'`) && pose.includes(`new URL('${RUNTIME_DIR}', VENDOR)`));
+    const css = await readFile(path.join(PUBLIC, 'styles.css'), 'utf8');
+    const fonts = [...css.matchAll(/url\(vendor\/([^/]+)\//g)].map((m) => m[1]);
+    assert.ok(fonts.length > 0 && fonts.every((dir) => dir === FONTS_DIR), fonts.join());
+  });
+
   it('pose.js offers exactly the models the manifest describes', () => {
     assert.deepEqual(new Set(Object.values(QUALITY).map((q) => q.model)), new Set(Object.values(MODELS)));
   });
@@ -110,7 +119,7 @@ describe('vendor script and pose.js agree', () => {
 
   it('oversizedFiles finds a file over the limit', async () => {
     const found = await oversizedFiles(MODELS_DIR, MAX_PART_BYTES - 1);
-    assert.deepEqual(found.map((f) => path.basename(f.file)), ['pose_landmarker_heavy.part1.task']);
+    assert.deepEqual(found.map((f) => path.basename(f.file)), ['pose_landmarker_heavy.64437af8.part1.task']);
   });
 });
 
@@ -182,7 +191,7 @@ describe('multi-part model download', () => {
   });
 
   it('fetchModel downloads every part of a model and checks the total size', async () => {
-    const model = { name: 'm.task', bytes: 3 * MAX_PART_BYTES + 5 };
+    const model = { name: 'm.task', bytes: 3 * MAX_PART_BYTES + 5, sha256: '0123456789ab' };
     const urlsFor = modelUrls(model);
     assert.equal(urlsFor.length, 4);
     // Serve the parts truncated: the joined size no longer matches the manifest.
