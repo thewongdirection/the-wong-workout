@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { QUALITY } from '../public/js/pose.js';
 
 const PUBLIC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const read = (file) => readFile(path.join(PUBLIC, file), 'utf8');
@@ -40,6 +41,11 @@ describe('page and scripts stay in step', () => {
     const refs = [...html.matchAll(/aria-(?:labelledby|controls|describedby)="([^"]+)"/g)].flatMap((m) => m[1].split(' '));
     assert.ok(refs.length > 3);
     for (const id of refs) assert.equal(timesInPage(html, id), 1, `#${id}`);
+  });
+
+  it('describes the faster tracking as it is', async () => {
+    assert.ok((await read('index.html')).includes('Faster checks half as many frames.'));
+    assert.equal(QUALITY.fast.fps, QUALITY.best.fps / 2);
   });
 
   it('builds the page from elements and text, never from HTML strings', async () => {

@@ -43,8 +43,8 @@ export const controlledLowering = (sec, check) => ({
 });
 
 // ---------- straight body line (metric `hipOffset`), for reps and holds ----------
-const SAG = { id: 'no_sag', label: 'Hips not sagging', cue: 'Brace your core and squeeze your glutes. Your hips are sagging.' };
-const PIKE = { id: 'no_pike', label: 'Hips not piked', cue: 'Bring your hips down into a straight line from head to heels.' };
+const SAG = { id: 'no_sag', label: 'Hips level (not dropped)', cue: 'Brace your core and squeeze your glutes. Your hips are sagging.' };
+const PIKE = { id: 'no_pike', label: 'Hips level (not raised)', cue: 'Bring your hips down into a straight line from head to heels.' };
 export const noSag = (limit, check) => metricAtMost('hipOffset', 'max', limit, { ...SAG, ...check }, '');
 export const noPike = (limit, check) => metricAtLeast('hipOffset', 'min', -limit, { ...PIKE, ...check }, '');
 export const holdsNoSag = (limit, check) => holdsWithin('hipOffset', { max: limit, unit: '' }, { ...SAG, ...check });

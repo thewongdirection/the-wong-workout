@@ -8,6 +8,11 @@ export const MAX_REPS_SENT = 30;
 export const MAX_HOLDS_SENT = 20;
 /** Longest time a hold may report; well above the app's video length limit. */
 const MAX_HOLD_SEC = 3600;
+/** Hold times are sent rounded to 0.1 s, so each can be off by half of that. */
+const HOLD_ROUNDING_SEC = 0.05;
+/** Averages above these are tracking glitches: sent as "not measured", and refused by the server. */
+const MAX_AVG_TRAVEL_CM = 500;
+const MAX_AVG_SPEED_CM_S = 5000;
 const MAX_TEXT = 400;
 const MAX_FIXES = 3;
 const MAX_STRENGTHS = 3;
@@ -23,6 +28,8 @@ export function buildCoachPayload(analysis, heightCm) {
   return getExercise(analysis.exerciseId).mode === 'hold' ? { ...base, ...holdPayload(analysis) } : { ...base, ...repPayload(analysis) };
 }
 
+const orNull = (value, max) => (value <= max ? value : null);
+
 /**
  * Check totals count only reps where the check could be measured (total 0 = never measured),
  * and a rep's `failed` list never includes unmeasured checks.
@@ -33,8 +40,8 @@ function repPayload({ summary, reps }) {
     score: summary.score,
     avgConcentricSec: summary.avgConcentricSec,
     avgEccentricSec: summary.avgEccentricSec,
-    avgTravelCm: summary.avgTravelCm,
-    avgPeakSpeedCmS: summary.avgPeakSpeedCmS,
+    avgTravelCm: orNull(summary.avgTravelCm, MAX_AVG_TRAVEL_CM),
+    avgPeakSpeedCmS: orNull(summary.avgPeakSpeedCmS, MAX_AVG_SPEED_CM_S),
     checks: summary.checks.map(({ id, passed, total }) => ({ id, passed, total })),
     reps: reps.slice(0, MAX_REPS_SENT).map((r) => ({
       index: r.index,
@@ -127,8 +134,8 @@ function validateReps(raw, exercise) {
     score: num(raw.score, 0, 100),
     avgConcentricSec: num(raw.avgConcentricSec, 0, 60),
     avgEccentricSec: num(raw.avgEccentricSec, 0, 60),
-    avgTravelCm: num(raw.avgTravelCm, 0, 500),
-    avgPeakSpeedCmS: num(raw.avgPeakSpeedCmS, 0, 5000),
+    avgTravelCm: num(raw.avgTravelCm, 0, MAX_AVG_TRAVEL_CM),
+    avgPeakSpeedCmS: num(raw.avgPeakSpeedCmS, 0, MAX_AVG_SPEED_CM_S),
     checks,
     reps: raw.reps.map((r) => {
       if (!r || typeof r !== 'object' || !Array.isArray(r.failed)) throw new CoachInputError('Bad rep');
@@ -152,19 +159,27 @@ function validateHolds(raw, exercise) {
   const holdCount = num(raw.holdCount, 0, 500, { nullable: false, integer: true });
   if (raw.holds.length !== Math.min(holdCount, MAX_HOLDS_SENT)) throw new CoachInputError('Hold count does not match the holds');
   const totalHoldSec = num(raw.totalHoldSec, 0, MAX_HOLD_SEC, { nullable: false });
+  // A hold only counts once it has lasted a second.
+  if (holdCount > Math.floor(totalHoldSec)) throw new CoachInputError('More holds than seconds held');
   const longestHoldSec = num(raw.longestHoldSec, 0, totalHoldSec, { nullable: false });
+  const holds = raw.holds.map((h) => ({
+    durationSec: num(h?.durationSec, 0, longestHoldSec, { nullable: false }),
+    score: num(h?.score, 0, 100, { nullable: false }),
+  }));
+  const rounding = HOLD_ROUNDING_SEC * (holds.length + 2); // each hold, the total, and one to spare for float error
+  if (holds.reduce((sum, h) => sum + h.durationSec, 0) > totalHoldSec + rounding) throw new CoachInputError('Holds add up to more than the total');
+  const firstThirdScore = num(raw.firstThirdScore, 0, 100);
+  const lastThirdScore = num(raw.lastThirdScore, 0, 100);
+  if ((firstThirdScore === null) !== (lastThirdScore === null)) throw new CoachInputError('Half a fatigue comparison');
   return {
     score: num(raw.score, 0, 100),
     holdCount,
     totalHoldSec,
     longestHoldSec,
     checks: validateChecks(raw.checks, exercise, (c) => ({ heldPct: num(c.heldPct, 0, 100) })),
-    holds: raw.holds.map((h) => ({
-      durationSec: num(h?.durationSec, 0, longestHoldSec, { nullable: false }),
-      score: num(h?.score, 0, 100, { nullable: false }),
-    })),
-    firstThirdScore: num(raw.firstThirdScore, 0, 100),
-    lastThirdScore: num(raw.lastThirdScore, 0, 100),
+    holds,
+    firstThirdScore,
+    lastThirdScore,
   };
 }
 
@@ -232,12 +247,12 @@ function repLines(payload, exercise) {
 }
 
 function holdLines(payload, exercise) {
-  const { firstThirdScore: first, lastThirdScore: last } = payload;
+  const { firstThirdScore: first, lastThirdScore: last } = payload; // both or neither
   return [
     'This is a timed hold: there are no reps.',
     `Total time held: ${payload.totalHoldSec} s; longest unbroken hold: ${payload.longestHoldSec} s; separate holds: ${payload.holdCount}`,
     `Form score over the held time: ${fmt(payload.score, '/100')}`,
-    first === null || last === null
+    first === null
       ? 'Fatigue: the hold was too short to compare its start and end; say nothing about fatigue.'
       : `Fatigue: form score ${first}/100 in the first third of the held time, ${last}/100 in the last third`,
     '',

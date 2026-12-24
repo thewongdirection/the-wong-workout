@@ -1,6 +1,6 @@
 # The Wong Workout
 
-Grade every rep of your workout in the browser, then get coaching from Claude.
+Grade your workout form in the browser, then get coached by Claude.
 
 Upload a short video of one of **99 exercises**: strength lifts, bodyweight moves, conditioning, Pilates mat work and timed holds such as planks and wall sits. The Wong Workout tracks your body frame by frame on your own device, counts reps (or times the hold), measures joint angles and tempo, scores your form against a set of checks, and plays your video back with a skeleton overlay. Press **Coach me**, and Claude turns the numbers into cues and drills for your weakest points.
 
@@ -35,7 +35,7 @@ video ──► MediaPipe Pose (in browser) ──► 33 landmarks / frame
 | `public/js/picker.js`, `exercise-choice.js` | The exercise picker dialog, and the pure logic behind it (recent list, row text, search view). |
 | `public/js/report.js`, `results.js` | What the results panel says for reps and for holds (pure), and putting it on the page. `wording.js` has the other words that differ between the two. |
 | `public/js/dom.js`, `prefs.js`, `units.js` | Small helpers: DOM, the setup remembered in this browser, height and time formats. |
-| `public/js/overlay.js`, `recorder.js` | Skeleton/HUD drawing and "Save graded video" (MediaRecorder). |
+| `public/js/overlay.js`, `recorder.js` | Skeleton/HUD drawing and "Save video" (MediaRecorder). |
 | `public/js/theme-boot.js`, `theme.js` | System/Light/Dark choice: the first applies a saved choice before first paint, the second runs the switch. All colours are tokens at the top of `public/styles.css`. |
 | `public/js/platform.js` | The app's only I/O seam: calls the coach API (same-origin, or a configured URL for mobile builds) and saves files. |
 | `server/coach-handler.js` | Validates input, calls the Claude API (`claude-opus-5-5`, structured JSON output, server-side refusal fallback on models that support it), and validates the reply. |

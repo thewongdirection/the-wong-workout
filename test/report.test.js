@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { analyzeSession } from '../public/js/analyze.js';
 import { getExercise } from '../public/js/exercises.js';
-import { OVERLAY_COLORS, drawOverlay, holdHud } from '../public/js/overlay.js';
+import { OVERLAY_COLORS, drawOverlay, holdHud, labelZoom } from '../public/js/overlay.js';
 import { describeResults, driftText } from '../public/js/report.js';
 import { formatClock, formatDuration } from '../public/js/units.js';
 import { holdFrames } from './helpers/patterns.js';
@@ -10,8 +10,8 @@ import { SIZE, repCurve, squatFrames } from './helpers/synthetic.js';
 
 const plank = getExercise('plank');
 const squat = getExercise('squat');
-const analyze = (exercise, frames) => analyzeSession({ frames, width: SIZE, height: SIZE, exerciseId: exercise.id });
-const report = (exercise, frames) => describeResults(analyze(exercise, frames), exercise);
+const analyze = (exercise, frames, heightCm) => analyzeSession({ frames, width: SIZE, height: SIZE, exerciseId: exercise.id, heightCm });
+const report = (exercise, frames, heightCm) => describeResults(analyze(exercise, frames, heightCm), exercise, heightCm);
 
 describe('times', () => {
   it('formats a place in the video', () => {
@@ -62,7 +62,7 @@ describe('hold report', () => {
   it('has nothing to grade when no hold was found, and says why', () => {
     const none = report(plank, holdFrames(plank, 5, () => null));
     assert.deepEqual([none.hasWork, none.score, none.trend, none.parts], [false, null, null, []]);
-    assert.ok(none.warnings.some((w) => w.startsWith('No hold was found')));
+    assert.ok(none.warnings.some((w) => /^No hold was found.*from the side, as shown in step 1\.$/.test(w)));
   });
 
   it('puts the change in form into words, ignoring small ones', () => {
@@ -75,15 +75,32 @@ describe('hold report', () => {
 });
 
 describe('rep report', () => {
-  const r = report(squat, squatFrames(repCurve({ reps: 3, top: 172, bottom: 80 })));
+  const squats = (reps) => squatFrames(repCurve({ reps, top: 172, bottom: 80 }));
+  const r = report(squat, squats(3), 178);
 
   it('has the rep stats, one part per rep, and no trend', () => {
     assert.deepEqual(r.stats.map(([label]) => label), ['Reps', 'Lift / lower', 'Travel per rep', 'Peak speed']);
     assert.equal(r.stats[0][1], '3');
-    assert.equal(r.stats[2][1], '–'); // no height given
+    assert.match(r.stats[2][1], /^\d+ cm$/);
+    assert.equal(r.statsHint, null);
     assert.deepEqual(r.parts.map((p) => p.name), ['Rep 1', 'Rep 2', 'Rep 3']);
     assert.match(r.parts[0].detail, /^\d\.\ds up · \d\.\ds down · knee \d+°–\d+°$/);
     assert.equal(r.trend, null);
+  });
+
+  it('without a height, leaves distance and speed out and says how to get them', () => {
+    const { stats, statsHint } = report(squat, squats(3));
+    assert.deepEqual(stats.map(([label]) => label), ['Reps', 'Lift / lower']);
+    assert.match(statsHint, /^Add your height/);
+  });
+
+  it('warns when there are few reps or none', () => {
+    const warning = (reps) => report(squat, squats(reps), 178).warnings;
+    assert.deepEqual(warning(1), ['Only 1 rep found. Scores are more reliable with 3 or more.']);
+    assert.deepEqual(warning(2), ['Only 2 reps found. Scores are more reliable with 3 or more.']);
+    const none = report(squat, squatFrames(repCurve({ reps: 3, top: 172, bottom: 165 })), 178);
+    assert.equal(none.hasWork, false);
+    assert.match(none.warnings[0], /^No complete reps were found.*from the side, as shown in step 1\.$/);
   });
 
   it('tags a rep with its failed checks, or as clean', () => {
@@ -98,15 +115,21 @@ describe('rep report', () => {
 });
 
 describe('overlay HUD', () => {
-  /** The text drawOverlay writes at time t, using a canvas context that only records it. */
-  function drawnText(exercise, frames, t) {
-    const texts = [];
-    const ctx = new Proxy({ canvas: { width: SIZE, height: SIZE } }, {
-      get: (target, key) => target[key] ?? ({ measureText: (s) => ({ width: s.length }), fillText: (s) => texts.push(s) }[key] ?? (() => {})),
-    });
-    drawOverlay(ctx, { frames, analysis: analyze(exercise, frames), exercise }, t);
-    return texts;
+  /** What drawOverlay draws at time t, using a canvas context that only records it: texts, fonts and line widths. */
+  function drawn(exercise, frames, t, zoom) {
+    const log = { texts: [], fonts: [], lineWidths: [] };
+    const ctx = {
+      canvas: { width: SIZE, height: SIZE },
+      measureText: (s) => ({ width: s.length }),
+      fillText: (s) => log.texts.push(s),
+      stroke: () => log.lineWidths.push(ctx.lineWidth),
+      set font(font) { log.fonts.push(Number(font.match(/([\d.]+)px/)[1])); },
+    };
+    for (const method of ['beginPath', 'moveTo', 'lineTo', 'arc', 'fill', 'fillRect']) ctx[method] = () => {};
+    drawOverlay(ctx, { frames, analysis: analyze(exercise, frames), exercise }, t, zoom);
+    return log;
   }
+  const drawnText = (...args) => drawn(...args).texts;
 
   it('shows the time held and whether it is counting', () => {
     const frames = holdFrames(plank, 15, (t) => (t >= 5.5 && t < 7 ? null : {}));
@@ -117,6 +140,23 @@ describe('overlay HUD', () => {
   it('starts from zero, also without a tracked frame', () => {
     assert.deepEqual(holdHud(undefined).map((l) => l.text), ['Hold 0:00', 'Out of position']);
     assert.equal(holdHud({ holding: true, heldSec: 61 })[1].color, OVERLAY_COLORS.good);
+  });
+
+  it('enlarges text on a small screen until it is readable', () => {
+    const zoom = (width, height, shownAs) => labelZoom({ width, height, clientWidth: width * shownAs, clientHeight: height * shownAs });
+    assert.equal(zoom(1280, 720, 1), 1);
+    assert.equal(zoom(1280, 720, 0.5), 1);
+    const phone = zoom(1280, 720, 0.28);
+    assert.ok(15 * (720 / 400) * 0.28 * phone >= 12.7, `label font in screen pixels, zoom ${phone}`);
+    assert.equal(zoom(1280, 720, 0), 1); // not laid out yet
+  });
+
+  it('zooms the text only, and nothing in the saved video, which passes no zoom', () => {
+    const frames = holdFrames(plank, 5);
+    const [saved, same, zoomed] = [undefined, 1, 2].map((zoom) => drawn(plank, frames, 3, zoom));
+    assert.deepEqual(saved, same);
+    assert.deepEqual(zoomed.lineWidths, saved.lineWidths);
+    assert.deepEqual(zoomed.fonts, saved.fonts.map((size) => size * 2));
   });
 
   it('still counts reps for a rep exercise', () => {

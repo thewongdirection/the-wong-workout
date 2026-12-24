@@ -14,6 +14,9 @@ const SCALE_PERCENTILE = 0.9;
 /** Standard body proportions as a fraction of standing height (Drillis & Contini). */
 const SHOULDER_TO_ANKLE_FRACTION = 0.779;
 const SHOULDER_TO_HIP_FRACTION = 0.288;
+/** No tracked joint moves faster, or higher in one rep, than this: anything more is a landmark jumping to the wrong place. */
+const MAX_SPEED_CM_S = 1000;
+const MAX_TRAVEL_CM = 300;
 
 const toPixel = (lm, width, height) => ({ x: lm.x * width, y: lm.y * height, v: lm.visibility ?? 1 });
 
@@ -181,11 +184,12 @@ function trackStats(trackY, times, win, cmPerPx) {
     const dt = times[i] - times[i - 1];
     const dy = trackY[i] - trackY[i - 1];
     if (dt > 0 && Number.isFinite(dy)) {
-      const speed = Math.abs(dy) / dt;
-      if (!(speed <= peakSpeed)) peakSpeed = speed;
+      const speed = (Math.abs(dy) / dt) * cmPerPx;
+      if (speed <= MAX_SPEED_CM_S && !(speed <= peakSpeed)) peakSpeed = speed;
     }
   }
-  return { travelCm: (maxOf(ys) - minOf(ys)) * cmPerPx, peakSpeedCmS: peakSpeed * cmPerPx };
+  const travel = (maxOf(ys) - minOf(ys)) * cmPerPx;
+  return { travelCm: travel <= MAX_TRAVEL_CM ? travel : null, peakSpeedCmS: peakSpeed };
 }
 
 /**
@@ -245,7 +249,7 @@ export function analyzeSession({ frames, width, height, exerciseId, heightCm }) 
         holding: holds.some((h) => t >= h.startT && t <= h.endT),
         heldSec: round(heldSecAt(t), 1),
       })),
-      warnings: [...trackingWarnings(exercise, coverage), ...holdWarnings(holds)],
+      warnings: [...trackingWarnings(exercise, coverage), ...holdWarnings(exercise, holds)],
     };
   }
 
@@ -284,7 +288,7 @@ export function analyzeSession({ frames, width, height, exerciseId, heightCm }) 
       angle: round(primary[i]),
       repsDone: reps.filter((r) => r.endT <= f.t).length,
     })),
-    warnings: [...trackingWarnings(exercise, coverage), ...repWarnings(reps.length, cmPerPx, heightCm)],
+    warnings: [...trackingWarnings(exercise, coverage), ...repWarnings(exercise, reps.length, cmPerPx, heightCm)],
   };
 }
 
@@ -316,13 +320,16 @@ function trackingWarnings(exercise, coverage) {
   ];
 }
 
-function repWarnings(repCount, cmPerPx, heightCm) {
+/** Said on the results screen, where the filming tip itself is out of sight. */
+const filmedAsShown = ({ view }) => `you filmed from the ${view}, as shown in step 1`;
+
+function repWarnings(exercise, repCount, cmPerPx, heightCm) {
   const w = [];
-  if (repCount === 0) w.push('No complete reps were found. Check you picked the right exercise and the camera angle matches the filming tip.');
-  else if (repCount < 3) w.push('Fewer than 3 reps were found; scores are more reliable with 3 or more.');
+  if (repCount === 0) w.push(`No complete reps were found. Check that you picked the right exercise and that ${filmedAsShown(exercise)}.`);
+  else if (repCount < 3) w.push(`Only ${repCount} ${repCount === 1 ? 'rep' : 'reps'} found. Scores are more reliable with 3 or more.`);
   if (heightCm && !cmPerPx && repCount > 0) w.push('Distances could not be measured because not enough of your body was visible.');
   return w;
 }
 
-const holdWarnings = (holds) =>
-  (holds.length ? [] : ['No hold was found. Check you picked the right exercise, held it for more than a second, and filmed from the angle in the filming tip.']);
+const holdWarnings = (exercise, holds) =>
+  (holds.length ? [] : [`No hold was found. Check that you picked the right exercise, held it for more than a second, and that ${filmedAsShown(exercise)}.`]);

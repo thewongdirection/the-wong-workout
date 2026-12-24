@@ -88,6 +88,22 @@ describe('page markup and styles', () => {
     for (const value of values) assert.doesNotMatch(value, literal);
   });
 
+  it('draws the edges of controls at 3:1 or more in both themes', async () => {
+    const { tokens } = await readStyles();
+    const colors = (name) => tokens.match(new RegExp(`--${name}:light-dark\\((#\\w{6}),(#\\w{6})\\)`)).slice(1);
+    const luminance = (hex) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    for (const behind of ['bg', 'surface']) {
+      colors('line-strong').forEach((color, theme) => {
+        const ratio = contrast(luminance(color), luminance(colors(behind)[theme]));
+        assert.ok(ratio >= 3, `${color} on --${behind}: ${ratio.toFixed(2)}`);
+      });
+    }
+  });
+
   it('repeats the --bg token exactly in the theme-color metas and the manifest', async () => {
     const { tokens } = await readStyles();
     const [, light, dark] = tokens.match(/--bg:light-dark\((#\w+),(#\w+)\)/);

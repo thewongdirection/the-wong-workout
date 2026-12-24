@@ -2,7 +2,7 @@
 // area at a time. The browser supplies the focus trap, Esc and the inert page behind.
 
 import { $, el } from './dom.js';
-import { areaOf, nextTab, recentChoices, rowMeta, searchView } from './exercise-choice.js';
+import { areaOf, maturityNote, nextTab, recentChoices, rowMeta, searchView } from './exercise-choice.js';
 import { getExercise } from './exercises.js';
 import { MENU } from './menu.js';
 
@@ -44,6 +44,13 @@ export function initPicker({ current, onChoose }) {
       rowList(group.exerciseIds.map(getExercise).map((e) => ({ id: e.id, name: e.name, meta: rowMeta(e) }))))));
   }
 
+  /** Show the area a tab stands for, from its first exercise if the list was scrolled down. */
+  function selectTab(i) {
+    showArea(MENU[i]);
+    const body = $('picker-body');
+    body.scrollTop = Math.min(body.scrollTop, $('picker-panel').offsetTop - $('picker-tabs').offsetHeight);
+  }
+
   function showRecent(recent) {
     const choices = recentChoices(recent, selectedId);
     $('picker-recent').hidden = !choices.length;
@@ -59,6 +66,7 @@ export function initPicker({ current, onChoose }) {
     $('picker-browse').hidden = view !== null;
     $('picker-status').textContent = view?.message ?? '';
     $('picker-results').replaceChildren(...(view?.rows.length ? [rowList(view.rows)] : []));
+    $('picker-note').hidden = view?.rows.length === 0;
     $('picker-body').scrollTop = 0;
   }
 
@@ -70,26 +78,33 @@ export function initPicker({ current, onChoose }) {
     showArea(areaOf(id));
     showRecent(recent);
     showSearch();
+    $('picker-panel').querySelector('[aria-current]').scrollIntoView({ block: 'center' });
     // Typing straight away is handy with a keyboard; on a phone it would cover the list with one.
     if (matchMedia('(pointer: fine)').matches) search.focus();
     else tabs.find((tab) => tab.tabIndex === 0).focus({ preventScroll: true });
   }
 
+  $('picker-note').textContent = maturityNote();
   $('picker-tabs').append(...tabs);
   tabs.forEach((tab, i) => {
     tab.setAttribute('aria-controls', 'picker-panel');
-    tab.addEventListener('click', () => showArea(MENU[i]));
+    tab.addEventListener('click', () => selectTab(i));
     tab.addEventListener('keydown', (e) => {
       const next = nextTab(e.key, i, tabs.length);
       if (next === null) return;
       e.preventDefault();
-      showArea(MENU[next]);
+      selectTab(next);
       tabs[next].focus();
     });
   });
   search.addEventListener('input', showSearch);
   search.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || e.isComposing) return;
+    if (e.isComposing) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      $($('picker-browse').hidden ? 'picker-results' : 'picker-panel').querySelector('.pick')?.focus();
+    }
+    if (e.key !== 'Enter') return;
     e.preventDefault(); // or the same key press would go on to press "Change", which gets the focus back
     const top = searchView(search.value)?.rows[0];
     if (top) choose(top.id);

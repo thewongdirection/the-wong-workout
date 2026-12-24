@@ -17,6 +17,7 @@ const fmt = (v, unit, digits = 0) => (Number.isFinite(v) ? `${v.toFixed(digits)}
  * @property {boolean} hasWork whether there is anything to grade
  * @property {number|null} score
  * @property {[string, string][]} stats label and value
+ * @property {string|null} statsHint how to get the stats that are missing
  * @property {{label: string, tally: string, pct: number|null, weak: boolean, note: string|null}[]} checks pct null = not measured
  * @property {string|null} trend how form changed over a hold
  * @property {{name: string, detail: string, startT: number, score: number|null, tags: {text: string, kind: ''|'ok'|'na'}[]}[]} parts
@@ -24,28 +25,33 @@ const fmt = (v, unit, digits = 0) => (Number.isFinite(v) ? `${v.toFixed(digits)}
  * @property {object} raw the numbers behind it all
  */
 
-/** @returns {Report} */
-export function describeResults(analysis, exercise) {
+/**
+ * @param {number|null} heightCm the height given, if any
+ * @returns {Report}
+ */
+export function describeResults(analysis, exercise, heightCm) {
   const { summary, warnings, side, coverage } = analysis;
   const hold = summary.kind === 'hold';
   return {
     hasWork: hasWork(summary),
     score: summary.score,
     warnings,
-    ...(hold ? describeHold(analysis) : describeReps(analysis, exercise)),
+    ...(hold ? describeHold(analysis) : describeReps(analysis, exercise, heightCm)),
     raw: { summary, ...(hold ? { holds: analysis.holds } : { reps: analysis.reps }), side, coverage },
   };
 }
 
 // ---------- reps ----------
-function describeReps({ summary, reps }, exercise) {
+function describeReps({ summary, reps }, exercise, heightCm) {
+  const { avgTravelCm, avgPeakSpeedCmS } = summary; // null when they could not be measured
   return {
     stats: [
       ['Reps', String(summary.repCount)],
       ['Lift / lower', `${fmt(summary.avgConcentricSec, 's', 1)} / ${fmt(summary.avgEccentricSec, 's', 1)}`],
-      ['Travel per rep', fmt(summary.avgTravelCm, ' cm')],
-      ['Peak speed', summary.avgPeakSpeedCmS === null ? '–' : fmt(summary.avgPeakSpeedCmS / 100, ' m/s', 2)],
+      ...(avgTravelCm === null ? [] : [['Travel per rep', fmt(avgTravelCm, ' cm')]]),
+      ...(avgPeakSpeedCmS === null ? [] : [['Peak speed', fmt(avgPeakSpeedCmS / 100, ' m/s', 2)]]),
     ],
+    statsHint: heightCm ? null : 'Add your height to see distance and speed.',
     checks: summary.checks.map(repCheck),
     trend: null,
     parts: reps.map((r) => ({
@@ -88,6 +94,7 @@ function describeHold({ summary, holds }) {
       ['Longest hold', formatDuration(summary.longestHoldSec)],
       ['Breaks', String(summary.breakCount)],
     ],
+    statsHint: null,
     checks: summary.checks.map(holdCheck),
     trend: driftText(summary.drift),
     parts: [

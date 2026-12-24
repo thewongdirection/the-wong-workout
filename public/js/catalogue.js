@@ -13,6 +13,7 @@
 //   alternating  optional: left and right take turns, and one rep is a full left-right cycle
 //   maturity  'beta' unless given: thresholds reasoned from biomechanics, not yet tuned
 //             on real footage. 'calibrated' marks the original four.
+// Areas and groups can have `keywords`: other words that find everything in them.
 // Groups appear in the menu in this order. A group holds either rep exercises or holds.
 
 const NEAR_LEG = 'Film from the side with your working leg nearest the camera, feet to head in frame.';
@@ -30,7 +31,7 @@ const NEAR_CYCLE = 'Reps are counted on the leg nearest the camera.';
 
 export const CATALOGUE = [
   { id: 'upper', name: 'Upper body', groups: [
-    { id: 'push', name: 'Push', exercises: [
+    { id: 'push', name: 'Push', keywords: ['chest'], exercises: [
       { id: 'pushup', name: 'Push-up', pattern: 'pushup', maturity: 'calibrated', aliases: ['press-up'], setup: PUSHUP_SIDE },
       { id: 'kneepushup', name: 'Knee push-up', pattern: 'pushup', options: { bodyEnd: 'knee', sag: 0.08, pike: 0.1 }, aliases: ['kneeling press-up', 'modified push-up'], setup: 'Film from the side at floor level, with your head and knees in frame.' },
       { id: 'inclinepushup', name: 'Incline push-up', pattern: 'pushup', equipment: 'bench', aliases: ['incline press-up', 'wall push-up'], setup: 'Film from the side at chest height, with your head, hands and feet in frame.' },
@@ -48,7 +49,7 @@ export const CATALOGUE = [
       { id: 'arnoldpress', name: 'Arnold press', pattern: 'overheadPress', equipment: 'dumbbells', setup: PRESS_SIDE },
       { id: 'pushpress', name: 'Push press', pattern: 'overheadPress', options: { lowerSec: 0.6 }, equipment: 'barbell', setup: PRESS_SIDE },
     ] },
-    { id: 'pull', name: 'Pull', exercises: [
+    { id: 'pull', name: 'Pull', keywords: ['back', 'lats'], exercises: [
       { id: 'pullup', name: 'Pull-up', pattern: 'pullup', maturity: 'calibrated', equipment: 'pull-up bar', setup: HANG_FRONT },
       { id: 'chinup', name: 'Chin-up', pattern: 'pullup', equipment: 'pull-up bar', aliases: ['underhand pull-up'], setup: HANG_FRONT },
       { id: 'invertedrow', name: 'Inverted row', pattern: 'invertedRow', equipment: 'bar', aliases: ['australian pull-up', 'bodyweight row', 'TRX row'], setup: 'Film from the side at bar height, with your hands and feet in frame.' },
@@ -58,7 +59,7 @@ export const CATALOGUE = [
       { id: 'latpulldown', name: 'Lat pulldown', pattern: 'pulldown', equipment: 'cable machine', aliases: ['pulldown', 'lat pull'], setup: 'Film straight from behind or in front, with your head and the bar in frame.' },
       { id: 'uprightrow', name: 'Upright row', pattern: 'lateralRaise', options: { height: 70 }, equipment: 'barbell or dumbbells', setup: 'Film straight from the front, from your hips to above your head.' },
     ] },
-    { id: 'arms', name: 'Arms', exercises: [
+    { id: 'arms', name: 'Arms', keywords: ['biceps', 'triceps'], exercises: [
       { id: 'curl', name: 'Bicep curl', pattern: 'curl', maturity: 'calibrated', equipment: 'dumbbells or barbell', aliases: ['dumbbell curl', 'barbell curl', 'cable curl', 'biceps curl'], setup: 'Film from the side, with your working arm closest to the camera.' },
       { id: 'hammercurl', name: 'Hammer curl', pattern: 'curl', equipment: 'dumbbells', aliases: ['neutral-grip curl'], setup: NEAR_ARM },
       { id: 'preachercurl', name: 'Preacher curl', pattern: 'curl', options: { extension: 145 }, equipment: 'preacher bench', aliases: ['scott curl'], setup: 'Film from the side at bench height, with your near arm and hip in frame.' },
@@ -76,7 +77,7 @@ export const CATALOGUE = [
       { id: 'deadhang', name: 'Dead hang', pattern: 'hangHold', equipment: 'pull-up bar', aliases: ['bar hang', 'passive hang'], setup: `${HANG_SIDE} Trim the video to start once your feet are off the floor.` },
     ] },
   ] },
-  { id: 'lower', name: 'Lower body', groups: [
+  { id: 'lower', name: 'Lower body', keywords: ['legs'], groups: [
     { id: 'squatlunge', name: 'Squat & lunge', exercises: [
       { id: 'squat', name: 'Squat', pattern: 'squat', maturity: 'calibrated', aliases: ['back squat', 'air squat', 'bodyweight squat', 'barbell squat'], setup: SQUAT_SIDE },
       { id: 'gobletsquat', name: 'Goblet squat', pattern: 'squat', options: { lean: 45 }, equipment: 'dumbbell or kettlebell', setup: SQUAT_SIDE },
@@ -93,7 +94,7 @@ export const CATALOGUE = [
       { id: 'hacksquat', name: 'Hack squat', pattern: 'legPress', options: { depth: 95 }, equipment: 'machine', aliases: ['machine squat'], setup: 'Film from the side, with your near hip, knee and foot clear of the machine frame.' },
       { id: 'legextension', name: 'Leg extension', pattern: 'legExtension', equipment: 'machine', aliases: ['knee extension', 'quad extension'], setup: 'Film from the side, with your near hip, knee and foot clear of the machine frame.' },
     ] },
-    { id: 'hinge', name: 'Hinge, glutes & hamstrings', exercises: [
+    { id: 'hinge', name: 'Hinge, glutes & hamstrings', keywords: ['glutes', 'hamstrings'], exercises: [
       { id: 'deadlift', name: 'Deadlift', pattern: 'floorPull', equipment: 'barbell', aliases: ['conventional deadlift'], setup: HINGE_SIDE },
       { id: 'romaniandeadlift', name: 'Romanian deadlift', pattern: 'hinge', equipment: 'barbell or dumbbells', aliases: ['RDL', 'stiff-leg deadlift', 'straight-leg deadlift'], setup: HINGE_SIDE },
       { id: 'sumodeadlift', name: 'Sumo deadlift', pattern: 'floorPull', options: { lean: 70 }, equipment: 'barbell', setup: HINGE_SIDE },
@@ -118,7 +119,7 @@ export const CATALOGUE = [
       { id: 'glutebridgehold', name: 'Glute bridge hold', pattern: 'bridgeHold', lying: true, aliases: ['bridge hold', 'isometric glute bridge'], setup: FLOOR_SIDE },
     ] },
   ] },
-  { id: 'core', name: 'Core', groups: [
+  { id: 'core', name: 'Core', keywords: ['abs'], groups: [
     { id: 'floor', name: 'Floor', exercises: [
       { id: 'situp', name: 'Sit-up', pattern: 'trunkRaise', lying: true, setup: FLOOR_SIDE },
       { id: 'crunch', name: 'Crunch', pattern: 'trunkRaise', options: { height: 18, flat: 8, count: { extended: 14, flexed: 10 }, heightCue: 'Curl your shoulder blades clear of the floor.' }, lying: true, aliases: ['ab crunch', 'curl-up'], setup: 'Film from the side with the camera level and at floor height, with your knees, hips and shoulders in frame.' },
@@ -149,7 +150,7 @@ export const CATALOGUE = [
     ] },
   ] },
   { id: 'pilates', name: 'Pilates', groups: [
-    { id: 'matcore', name: 'Core & flexion', exercises: [
+    { id: 'matcore', name: 'Core & flexion', keywords: ['abs'], exercises: [
       { id: 'rollup', name: 'Roll-up', pattern: 'rollUp', lying: true, setup: FLOOR_SIDE },
       { id: 'singlelegstretch', name: 'Single leg stretch', pattern: 'matLegs', alternating: true, lying: true, aliases: ['single-leg pull'], setup: `${FLOOR_SIDE} ${NEAR_CYCLE}` },
       { id: 'doublelegstretch', name: 'Double leg stretch', pattern: 'matLegs', options: { heightCue: 'Draw both knees closer to your chest.' }, lying: true, setup: FLOOR_SIDE },

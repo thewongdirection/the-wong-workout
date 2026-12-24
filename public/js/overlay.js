@@ -10,6 +10,8 @@ const BODY_LINKS = [
   [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32],
 ];
 const MIN_VIS = 0.5;
+/** Smallest scale at which the labels (15 px at 1) are readable, in on-screen pixels. */
+const MIN_LABEL_SCALE = 0.85;
 
 export const OVERLAY_COLORS = Object.freeze({
   bone: 'rgba(255,255,255,0.85)',
@@ -63,16 +65,27 @@ function focusIndices(exercise, side) {
   return new Set(sides.flatMap((s) => exercise.joints.map((j) => sideIndices(s)[j])));
 }
 
+/** Size of lines and text for a video, so they look the same at any resolution. */
+const videoScale = ({ width, height }) => Math.max(1, Math.min(width, height) / 400);
+
+/** How much to enlarge the text on a canvas that is shown smaller than its video, e.g. on a phone. */
+export function labelZoom(canvas) {
+  const shown = Math.min(canvas.clientWidth / canvas.width, canvas.clientHeight / canvas.height);
+  return shown > 0 ? Math.max(1, MIN_LABEL_SCALE / (videoScale(canvas) * shown)) : 1;
+}
+
 /**
  * @param ctx 2-D context sized to the video's pixel dimensions
  * @param state {frames, analysis, exercise} from a finished analysis
  * @param t current playback time in seconds
+ * @param zoom enlarges the text only (see labelZoom)
  */
-export function drawOverlay(ctx, { frames, analysis, exercise }, t) {
+export function drawOverlay(ctx, { frames, analysis, exercise }, t, zoom = 1) {
   const { width, height } = ctx.canvas;
   const i = frameIndexAt(frames, t);
   const frame = frames[i];
-  const scale = Math.max(1, Math.min(width, height) / 400);
+  const scale = videoScale(ctx.canvas);
+  const textScale = scale * zoom;
   const focus = focusIndices(exercise, analysis.side);
 
   if (frame?.landmarks) {
@@ -98,10 +111,10 @@ export function drawOverlay(ctx, { frames, analysis, exercise }, t) {
       ctx.arc(p.x, p.y, 5 * scale, 0, Math.PI * 2);
       ctx.fill();
     }
-    drawAngleTag(ctx, frame, exercise, analysis, i, scale);
+    drawAngleTag(ctx, frame, exercise, analysis, i, textScale);
   }
-  if (analysis.summary.kind === 'hold') drawPanel(ctx, holdHud(analysis.timeline[i]), scale);
-  else drawRepHud(ctx, analysis, t, scale);
+  if (analysis.summary.kind === 'hold') drawPanel(ctx, holdHud(analysis.timeline[i]), textScale);
+  else drawRepHud(ctx, analysis, t, textScale);
 }
 
 function drawAngleTag(ctx, frame, exercise, analysis, i, scale) {

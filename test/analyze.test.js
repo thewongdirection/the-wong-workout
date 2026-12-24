@@ -326,6 +326,25 @@ describe('analyzeSession: robustness', () => {
     assert.equal(analyze('curl', frames).coverage, 0);
   });
 
+  it('leaves out distances and speeds that only a tracking glitch can produce', () => {
+    // A small lifter whose whole skeleton jumps across the picture twice a second.
+    const at = (scale, offset) => (l) => ({ ...l, x: l.x * scale + offset, y: l.y * scale + offset });
+    const frames = S.curlFrames(S.repCurve({ top: 165, bottom: 40 }))
+      .map((f, i) => ({ t: f.t, landmarks: f.landmarks.map(i % 15 ? at(0.05, 0) : at(0.05, 0.9)) }));
+    const { summary } = analyze('curl', frames);
+    assert.ok(summary.repCount > 0);
+    assert.equal(summary.avgTravelCm, null);
+    assert.ok(summary.avgPeakSpeedCmS < 1000, `${summary.avgPeakSpeedCmS} cm/s`);
+  });
+
+  it('sends the coach nothing the server would refuse for being out of range', () => {
+    const a = analyze('curl', S.curlFrames(S.repCurve({ top: 165, bottom: 40 })));
+    Object.assign(a.summary, { avgTravelCm: 1168, avgPeakSpeedCmS: 35038 });
+    const payload = validateCoachPayload(buildCoachPayload(a, 178));
+    assert.deepEqual([payload.avgTravelCm, payload.avgPeakSpeedCmS], [null, null]);
+    assert.match(buildCoachPrompt(payload), /range of travel: not measured; average peak speed: not measured/);
+  });
+
   it('skips distance measurement without a height', () => {
     const a = analyze('curl', S.curlFrames(S.repCurve({ top: 165, bottom: 40 })), null);
     assert.equal(a.cmPerPx, null);

@@ -11,6 +11,11 @@ export function coachUrl(doc = globalThis.document) {
   return doc?.querySelector('meta[name="coach-api"]')?.content?.trim() || 'api/coach';
 }
 
+const COACH_UNAVAILABLE = 'Coaching isn’t available right now. Your results above are unaffected.';
+
+/** What to tell the user when coaching failed: rate limits say when to come back, anything else is ours to fix. */
+export const coachErrorText = (err) => err.rateLimitMessage ?? COACH_UNAVAILABLE;
+
 /** @returns {Promise<{headline, strengths, fixes, nextSession}>} */
 export async function requestCoaching(payload, { signal, fetchImpl = globalThis.fetch } = {}) {
   const res = await fetchImpl(coachUrl(), {
@@ -20,7 +25,10 @@ export async function requestCoaching(payload, { signal, fetchImpl = globalThis.
     signal,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(typeof data.error === 'string' ? data.error : `Coaching failed (${res.status}).`);
+  if (!res.ok) {
+    const message = typeof data.error === 'string' ? data.error : null;
+    throw Object.assign(new Error(message ?? `Coaching failed (${res.status}).`), { rateLimitMessage: res.status === 429 ? message : null });
+  }
   return validateCoaching(data.coaching);
 }
 

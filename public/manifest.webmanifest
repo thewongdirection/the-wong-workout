@@ -1,7 +1,7 @@
 {
   "name": "The Wong Workout",
   "short_name": "Wong Workout",
-  "description": "Grade every rep of your workout, then get coached by Claude.",
+  "description": "Grade your workout form, then get coached by Claude.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

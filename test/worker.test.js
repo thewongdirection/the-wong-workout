@@ -27,6 +27,8 @@ const payload = buildCoachPayload(
   178,
 );
 
+const emptyHold = buildCoachPayload(analyzeSession({ frames: [], width: S.SIZE, height: S.SIZE, exerciseId: 'plank' }));
+
 // The rate limiter object leaves a one-minute timer pending; never wait for a real one.
 beforeEach(() => mock.timers.enable({ apis: ['Date', 'setTimeout'] }));
 afterEach(() => mock.timers.reset());
@@ -286,12 +288,12 @@ describe('Cloudflare Worker: rate limits', () => {
   it('calls only the client-level method for an invalid body', async () => {
     const limiter = fakeLimiterNamespace();
     const { call } = setup({ env: { COACH_RATE_LIMITER: limiter } });
-    for (const body of ['{}', '{not json', JSON.stringify({ ...payload, repCount: 0, reps: [], checks: [] })]) {
+    for (const body of ['{}', '{not json', JSON.stringify({ ...payload, repCount: 0, reps: [], checks: [] }), JSON.stringify(emptyHold), JSON.stringify({ ...emptyHold, repCount: 5 })]) {
       assert.equal((await call(post(body))).status, 400);
     }
-    assert.deepEqual(limiter.calls, times(3, ['checkClient', '203.0.113.9']));
+    assert.deepEqual(limiter.calls, times(5, ['checkClient', '203.0.113.9']));
     assert.equal((await call(post())).status, 200);
-    assert.deepEqual(limiter.calls.slice(3), [['checkClient', '203.0.113.9'], ['takeGlobal']]);
+    assert.deepEqual(limiter.calls.slice(5), [['checkClient', '203.0.113.9'], ['takeGlobal']]);
   });
 
   it('refuses a wrong content type or an oversized Content-Length without calling the limiter', async () => {

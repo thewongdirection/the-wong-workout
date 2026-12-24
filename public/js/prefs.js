@@ -5,7 +5,8 @@ const STORAGE_KEY = 'wong-workout:setup';
 /** The saved setup, or {} when there is none. Values are untrusted: they may be from an older version. */
 export function loadPrefs() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {};
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
   } catch {
     return {};
   }

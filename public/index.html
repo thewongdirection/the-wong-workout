@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The Wong Workout</title>
-<meta name="description" content="Grade every rep of your workout in your browser, then get coaching from Claude.">
+<meta name="description" content="Grade your workout form in your browser, then get coached by Claude.">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf9f7" data-scheme="light">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101113" data-scheme="dark">
 <link rel="manifest" href="manifest.webmanifest">
@@ -26,7 +26,7 @@
 
 <main class="wrap">
   <div class="intro">
-    <h1>Grade every rep. Get coached by Claude.</h1>
+    <h1>Grade your form. Get coached by Claude.</h1>
     <p class="lede">Your video is tracked on your own device and never uploaded. Only the numbers go to Claude for coaching, and only when you ask.</p>
   </div>
 
@@ -49,11 +49,11 @@
           <label><input type="radio" name="unit" value="ftin"> ft / in</label>
         </div>
         <div class="row" id="height-cm">
-          <label class="field"><span>Height (cm)</span><input id="cm" name="cm" type="number" inputmode="decimal" min="120" max="230" placeholder="175"></label>
+          <label class="field"><span>Height</span><input id="cm" name="cm" type="number" inputmode="decimal" min="120" max="230" placeholder="e.g. 175" aria-describedby="height-error"></label>
         </div>
         <div class="row" id="height-ftin" hidden>
-          <label class="field"><span>Feet</span><input id="ft" name="ft" type="number" inputmode="numeric" min="4" max="7" placeholder="5"></label>
-          <label class="field"><span>Inches</span><input id="in" name="inches" type="number" inputmode="numeric" min="0" max="11" placeholder="9"></label>
+          <label class="field"><span>Feet</span><input id="ft" name="ft" type="number" inputmode="numeric" min="4" max="7" placeholder="e.g. 5" aria-describedby="height-error"></label>
+          <label class="field"><span>Inches</span><input id="in" name="inches" type="number" inputmode="numeric" min="0" max="11" placeholder="e.g. 9" aria-describedby="height-error"></label>
         </div>
         <p id="height-error" class="error" role="alert"></p>
       </fieldset>
@@ -65,9 +65,13 @@
           <strong id="drop-title"></strong>
           <span id="drop-sub"></span>
         </label>
-        <div class="seg" role="radiogroup" aria-label="Accuracy">
-          <label><input type="radio" name="quality" value="best" checked> Best accuracy</label>
-          <label><input type="radio" name="quality" value="fast"> Faster</label>
+        <div class="tracking">
+          <span id="tracking-label">Tracking</span>
+          <div class="seg" role="radiogroup" aria-labelledby="tracking-label" aria-describedby="tracking-hint">
+            <label><input type="radio" name="quality" value="best" checked> Best accuracy</label>
+            <label><input type="radio" name="quality" value="fast"> Faster</label>
+          </div>
+          <p id="tracking-hint" class="hint">Faster checks half as many frames. Use it on older phones.</p>
         </div>
       </fieldset>
 
@@ -78,8 +82,7 @@
     <aside class="tips" aria-labelledby="tips-title">
       <h2 id="tips-title">Film it right, get it right</h2>
       <ul>
-        <li>Film from the angle your exercise asks for in step 1.</li>
-        <li>Whole body in frame for the entire set.</li>
+        <li>Whole body in frame for the whole clip.</li>
         <li>Phone propped up and still, not handheld.</li>
         <li>Good light and fitted clothing, so joints are easy to see.</li>
         <li id="length-tip"></li>
@@ -87,31 +90,35 @@
     </aside>
   </section>
 
-  <section id="progress" class="progress" hidden aria-live="polite">
-    <p id="progress-label">Loading the AI model…</p>
-    <div class="bar"><div id="progress-fill"></div></div>
-    <p id="progress-detail" class="hint"></p>
+  <section id="progress" class="progress" hidden>
+    <p id="progress-label" aria-live="polite">Loading the AI model…</p>
+    <div id="progress-bar" class="bar" role="progressbar" aria-labelledby="progress-label" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress-fill"></div></div>
+    <p id="progress-detail"></p>
+    <p class="hint">This can take a minute or two. Keep this tab open.</p>
     <button id="cancel" class="ghost" type="button">Cancel</button>
   </section>
 
   <section id="results" class="results" hidden aria-labelledby="results-title">
+    <h2 id="results-title" tabindex="-1"></h2>
     <div class="stage">
       <div class="player">
-        <video id="video" playsinline muted controls></video>
+        <video id="video" aria-label="Your workout video with tracking overlay" playsinline muted controls></video>
         <canvas id="overlay" aria-hidden="true"></canvas>
       </div>
       <div class="actions">
-        <button id="save" class="cta" type="button">Save graded video</button>
-        <button id="again" class="ghost" type="button">Grade another video</button>
+        <button id="save" class="ghost" type="button">Save video</button>
+        <button id="again" class="ghost" type="button"></button>
       </div>
       <p id="save-status" class="hint" aria-live="polite"></p>
     </div>
 
     <div class="report">
-      <h2 id="results-title" class="sr-only">Results</h2>
-      <div class="score-row">
-        <div class="score"><span id="score">–</span><small>form score</small></div>
-        <dl id="stats" class="stats"></dl>
+      <div id="score-section">
+        <div class="score-row">
+          <div class="score"><span id="score">–</span><small>form score</small></div>
+          <dl id="stats" class="stats"></dl>
+        </div>
+        <p id="stats-hint" class="hint"></p>
       </div>
       <ul id="warnings" class="warnings"></ul>
       <div id="checks-section">
@@ -120,12 +127,13 @@
         <p id="trend" class="trend"></p>
       </div>
 
-      <div class="coach" aria-live="polite">
+      <div id="coach-section" class="coach" aria-live="polite">
         <div class="coach-head">
           <h3>Coaching from Claude</h3>
           <button id="coach" class="cta small" type="button">Coach me</button>
         </div>
         <p id="coach-note" class="hint"></p>
+        <p id="coach-error" class="error" role="alert"></p>
         <div id="coach-out"></div>
       </div>
 
@@ -158,7 +166,7 @@
     <div class="picker-head">
       <h2 id="picker-title">Choose an exercise</h2>
       <button id="picker-close" class="quiet" type="button">Close</button>
-      <input id="picker-search" type="search" aria-label="Search exercises" placeholder="Search exercises" autocomplete="off" enterkeyhint="go">
+      <input id="picker-search" type="search" maxlength="60" aria-label="Search exercises" placeholder="Search exercises" autocomplete="off" enterkeyhint="go">
     </div>
     <div id="picker-body" class="picker-body">
       <p id="picker-status" class="hint" role="status"></p>
@@ -168,11 +176,11 @@
           <h3 id="recent-title">Recent</h3>
           <ul id="picker-recent-list" aria-labelledby="recent-title"></ul>
         </div>
-        <div id="picker-tabs" class="tabs" role="tablist" aria-label="Body area"></div>
+        <div class="tab-bar"><div id="picker-tabs" class="tabs" role="tablist" aria-label="Body area"></div></div>
         <div id="picker-panel" role="tabpanel"></div>
       </div>
+      <p id="picker-note" class="hint"></p>
     </div>
-    <p class="picker-foot hint">Beta: form checks for these exercises are estimates that haven’t been tuned on real footage yet.</p>
   </div>
 </dialog>
 

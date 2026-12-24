@@ -10,10 +10,13 @@ import { GOOD_SCORE } from './report.js';
  */
 export function renderReport(report, partsTitle, onPlayFrom) {
   $('score').textContent = report.score ?? '–';
+  $('stats-hint').textContent = report.statsHint ?? '';
   $('stats').replaceChildren(...report.stats.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v }))));
   $('warnings').replaceChildren(...report.warnings.map((w) => el('li', { textContent: w })));
   // With nothing to grade, the warning above explains why.
-  for (const id of ['checks-section', 'parts-section']) $(id).hidden = !report.hasWork;
+  for (const id of ['score-section', 'checks-section', 'coach-section', 'parts-section', 'save']) $(id).hidden = !report.hasWork;
+  $('again').textContent = report.hasWork ? 'Grade another' : 'Try another video';
+  $('again').className = report.hasWork ? 'ghost' : 'cta';
   $('checks').replaceChildren(...report.checks.map(checkRow));
   $('trend').textContent = report.trend ?? '';
   $('parts-title').textContent = partsTitle;

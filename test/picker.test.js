@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  DEFAULT_EXERCISE_ID, addRecent, areaOf, choiceMeta, cleanRecent, knownExerciseId, nextTab, recentChoices, rowMeta, searchView,
+  DEFAULT_EXERCISE_ID, addRecent, areaOf, choiceMeta, cleanRecent, knownExerciseId, maturityNote, nextTab, recentChoices, rowMeta, searchView,
 } from '../public/js/exercise-choice.js';
 import { EXERCISE_IDS, getExercise } from '../public/js/exercises.js';
 import { MENU } from '../public/js/menu.js';
@@ -47,9 +47,12 @@ describe('picker rows and tabs', () => {
   it('shows only what is out of the ordinary beside a row', () => {
     const meta = (id) => rowMeta(getExercise(id));
     assert.equal(meta('squat'), '');
-    assert.equal(meta('gobletsquat'), 'Beta');
-    assert.equal(meta('sumosquat'), 'Front view · Beta');
-    assert.equal(meta('plank'), 'Hold · Beta');
+    assert.equal(meta('plank'), '');
+    assert.equal(meta('sumosquat'), 'Front view');
+  });
+
+  it('names the exercises that are not beta, once, under the list', () => {
+    assert.equal(maturityNote(), 'Push-up, Pull-up, Bicep curl and Squat are the most tested. The rest are beta: their form checks are estimates.');
   });
 
   it('opens on the area that lists the selected exercise', () => {

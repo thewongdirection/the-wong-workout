@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { analyzeSession } from '../public/js/analyze.js';
 import {
-  MAX_HOLDS_SENT, MAX_REPS_SENT, buildCoachPayload, buildCoachPrompt, validateCoachPayload,
+  CoachInputError, MAX_HOLDS_SENT, MAX_REPS_SENT, buildCoachPayload, buildCoachPrompt, validateCoachPayload,
 } from '../public/js/coach-contract.js';
 import { EXERCISES, buildExercise, getExercise } from '../public/js/exercises.js';
 import { MENU, listExercises, searchExercises } from '../public/js/menu.js';
@@ -84,6 +84,7 @@ describe('searchExercises', () => {
   for (const [query, first] of [
     ['press-up', 'pushup'], ['chin up', 'chinup'], ['chinup', 'chinup'], ['RDL', 'romaniandeadlift'], ['ohp', 'overheadpress'],
     ['skullcrusher', 'skullcrusher'], ['skull crusher', 'skullcrusher'], ['  PLANK ', 'plank'], ['hundreds', 'hundred'], ['100s', 'hundred'],
+    ['press', 'benchpress'], ['curl', 'curl'], ['pushup', 'pushup'], ['back', 'backextension'],
     ['scissors', 'scissors'], ['plié squat', 'sumosquat'], ['t-bar row', 'bentoverrow'], ['bridge', 'glutebridge'], ['captains chair', 'hangingkneeraise'],
   ]) {
     it(`"${query}" finds ${first} first`, () => assert.equal(ids(query)[0], first));
@@ -96,6 +97,24 @@ describe('searchExercises', () => {
     const ups = ids('up');
     assert.ok(ups.indexOf('uprightrow') < ups.indexOf('pushup'));
     assert.ok(ids('ridge').includes('glutebridge'));
+  });
+
+  it('puts names before other names, unless the other name is exactly what was typed', () => {
+    const found = ids('press');
+    assert.ok(found.indexOf('pushpress') < found.indexOf('pushup')); // "press-up"
+    assert.equal(ids('lunge')[0], 'forwardlunge');
+  });
+
+  it('does not match a short query across words', () => assert.deepEqual(ids('rdl'), ['romaniandeadlift'])); // "forwaRD Lunge"
+
+  it('finds whole groups and areas, after any exercise named that way', () => {
+    const group = (id) => MENU.flatMap((a) => a.groups).find((g) => g.id === id).exerciseIds;
+    assert.deepEqual(ids('shoulders'), group('shoulders'));
+    for (const id of MENU.find((a) => a.id === 'core').groups.flatMap((g) => g.exerciseIds)) assert.ok(ids('abs').includes(id), id);
+    for (const [query, id] of [['legs', 'calfraise'], ['arms', 'hammercurl'], ['glutes', 'hipthrust'], ['back', 'bentoverrow'], ['chest', 'benchpress']]) {
+      assert.ok(ids(query).includes(id), query);
+    }
+    assert.ok(!ids('up').includes('benchpress')); // too short for "Upper body"
   });
 
   it('returns everything for an empty query and nothing for nonsense', () => {
@@ -306,6 +325,21 @@ describe('coach contract for every exercise', () => {
     });
   }
 
+  it('accepts whatever a hold can produce: many short holds, any rounding, fading form', () => {
+    for (const e of holdExercises) {
+      for (const [seconds, at] of [
+        [60, (t) => (t % 1.9 < 1.2 ? {} : null)], // more holds than are sent
+        [37, (t) => (t % 3.7 < 2.9 ? {} : null)],
+        [23, (t) => (t % 7.3 < 5.45 ? {} : null)],
+        [2.2, (t) => (t < 1.1 ? {} : null)],
+      ]) {
+        const payload = buildCoachPayload(analyze(e, holdFrames(e, seconds, at)), 178);
+        assert.ok(payload.holdCount > 0, `${e.id} ${seconds}`);
+        assert.deepEqual(validateCoachPayload(structuredClone(payload)), payload);
+      }
+    }
+  });
+
   it('fits the request limit even when everything fails', () => {
     const worst = (e) => {
       const payload = buildCoachPayload(analysisOf(e), 178);
@@ -326,7 +360,7 @@ describe('coach contract for every exercise', () => {
       assert.match(prompt, /timed hold: there are no reps/);
       assert.match(prompt, /separate holds: 2/);
       assert.match(prompt, /100\/100 in the first third .* 65\/100 in the last third/);
-      assert.match(prompt, /Hips not sagging: \d+%/);
+      assert.match(prompt, /Hips level \(not dropped\): \d+%/);
     });
 
     it('drops unknown fields, however deep', () => {
@@ -345,6 +379,10 @@ describe('coach contract for every exercise', () => {
       ['a string number', (p) => (p.totalHoldSec = '10')],
       ['a longest hold above the total', (p) => (p.longestHoldSec = p.totalHoldSec + 1)],
       ['a hold longer than the longest', (p) => (p.holds[0].durationSec = p.longestHoldSec + 1)],
+      ['holds that add up to more than the total', (p) => ((p.totalHoldSec = 10), (p.longestHoldSec = 9), p.holds.forEach((h) => (h.durationSec = 9)))],
+      ['more holds than seconds held', (p) => ((p.totalHoldSec = 1.9), (p.longestHoldSec = 1), p.holds.forEach((h) => (h.durationSec = 0.9)))],
+      ['holds that took no time', (p) => ((p.totalHoldSec = 0), (p.longestHoldSec = 0), p.holds.forEach((h) => (h.durationSec = 0)))],
+      ['one fatigue score without the other', (p) => (p.firstThirdScore = null)],
       ['a hold count that disagrees', (p) => (p.holdCount = 5)],
       ['too many holds', (p) => ((p.holds = Array(MAX_HOLDS_SENT + 1).fill(p.holds[0])), (p.holdCount = MAX_HOLDS_SENT + 1))],
       ['a null hold', (p) => (p.holds[0] = null)],
@@ -356,7 +394,7 @@ describe('coach contract for every exercise', () => {
       it(`rejects ${name}`, () => {
         const raw = structuredClone(good);
         mutate(raw);
-        assert.throws(() => validateCoachPayload(raw), { name: 'Error' });
+        assert.throws(() => validateCoachPayload(raw), CoachInputError);
       });
     }
   });

@@ -5,9 +5,9 @@ import { buildCoachPayload, hasWork } from './coach-contract.js';
 import { $ } from './dom.js';
 import { addRecent, choiceMeta, cleanRecent, knownExerciseId } from './exercise-choice.js';
 import { getExercise } from './exercises.js';
-import { drawOverlay } from './overlay.js';
+import { drawOverlay, labelZoom } from './overlay.js';
 import { initPicker } from './picker.js';
-import { requestCoaching, saveFile } from './platform.js';
+import { coachErrorText, requestCoaching, saveFile } from './platform.js';
 import { loadPrefs, savePrefs } from './prefs.js';
 import { extensionFor, recordAnnotatedVideo } from './recorder.js';
 import { describeResults } from './report.js';
@@ -65,10 +65,10 @@ function rememberExercise(id) {
 function renderDrop() {
   const { file } = state;
   $('drop').classList.toggle('has-file', Boolean(file));
-  $('drop-title').textContent = file ? file.name : 'Drop your workout video here';
+  $('drop-title').textContent = file ? file.name : 'Choose your workout video';
   $('drop-sub').textContent = file
     ? `${mb(file.size)} MB. Tap to choose a different video.`
-    : `or tap to choose one from your camera roll. ${wordingFor(state.choice).clip}`;
+    : `or drop it here. ${wordingFor(state.choice).clip}`;
   $('grade').disabled = !file;
 }
 
@@ -76,12 +76,14 @@ function updateUnit() {
   const ftin = $('setup-form').unit.value === 'ftin';
   $('height-cm').hidden = ftin;
   $('height-ftin').hidden = !ftin;
+  readHeight(); // an error about the other unit's fields no longer applies
 }
 
 function readHeight() {
   const form = $('setup-form');
   const result = parseHeight({ unit: form.unit.value, cm: $('cm').value, ft: $('ft').value, inches: $('in').value });
   $('height-error').textContent = result.error ?? '';
+  for (const id of ['cm', 'ft', 'in']) $(id).ariaInvalid = String(Boolean(result.error));
   return result;
 }
 
@@ -100,12 +102,21 @@ function setFile(file) {
 function show(section) {
   for (const id of ['setup', 'progress', 'results']) $(id).hidden = id !== section;
   if (section !== 'results') cancelAnimationFrame(state.raf);
-  if (section !== 'setup') $(section).scrollIntoView({ block: 'start' });
+}
+
+/** Show a section from its top, with the keyboard focus on one of its elements. */
+function goTo(section, focusId) {
+  show(section);
+  $(section).scrollIntoView({ block: 'start' });
+  $(focusId).focus({ preventScroll: true });
 }
 
 function setProgress(label, fraction, detail = '') {
-  $('progress-label').textContent = label;
-  $('progress-fill').style.width = `${Math.round(Math.max(0, Math.min(1, fraction)) * 100)}%`;
+  // Only a new label is announced, not every step.
+  if ($('progress-label').textContent !== label) $('progress-label').textContent = label;
+  const percent = Math.round(Math.max(0, Math.min(1, fraction)) * 100);
+  $('progress-bar').ariaValueNow = String(percent);
+  $('progress-fill').style.width = `${percent}%`;
   $('progress-detail').textContent = detail;
 }
 
@@ -124,7 +135,7 @@ async function grade(event) {
   rememberExercise(exercise.id);
   state.abort = new AbortController();
   const { signal } = state.abort;
-  show('progress');
+  goTo('progress', 'cancel');
   setProgress('Loading the AI model…', 0, 'Downloaded once, then cached by your browser.');
 
   try {
@@ -142,7 +153,7 @@ async function grade(event) {
     const frames = await tracker.track(video, {
       fps: QUALITY[quality].fps,
       signal,
-      onProgress: (f) => setProgress(tracking, f, `${Math.round(f * 100)} / 100`),
+      onProgress: (f) => setProgress(tracking, f, `${Math.round(f * 100)}%`),
     });
 
     state.frames = frames;
@@ -154,6 +165,7 @@ async function grade(event) {
     renderResults();
   } catch (err) {
     show('setup');
+    $('grade').focus();
     if (err?.name !== 'AbortError') $('setup-error').textContent = err?.message || 'Something went wrong while grading.';
   } finally {
     state.abort = null;
@@ -165,10 +177,11 @@ function renderResults() {
   const { analysis, exercise } = state;
   const words = wordingFor(exercise);
   startSession();
-  show('results');
-  renderReport(describeResults(analysis, exercise), words.parts, playFrom);
+  $('results-title').textContent = `${exercise.name} · results`;
+  renderReport(describeResults(analysis, exercise, state.heightCm), words.parts, playFrom);
   $('coach-out').replaceChildren();
   $('coach-note').textContent = words.coachSends;
+  $('coach-error').textContent = '';
   $('save-status').textContent = '';
 
   const video = $('video');
@@ -176,6 +189,7 @@ function renderResults() {
   canvas.width = video.videoWidth;
   canvas.height = video.videoHeight;
   video.currentTime = 0;
+  goTo('results', 'results-title');
   startOverlayLoop();
 }
 
@@ -218,7 +232,7 @@ function startOverlayLoop() {
   cancelAnimationFrame(state.raf);
   const tick = () => {
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-    drawOverlay(ctx, state, video.currentTime);
+    drawOverlay(ctx, state, video.currentTime, labelZoom(ctx.canvas));
     state.raf = requestAnimationFrame(tick);
   };
   tick();
@@ -230,13 +244,16 @@ async function coach() {
   state.coaching = true;
   updateCoachButton();
   $('coach-note').textContent = words.coachBusy;
+  $('coach-error').textContent = '';
   try {
     const coaching = await requestCoaching(buildCoachPayload(state.analysis, state.heightCm), { signal });
     if (signal.aborted) return;
     renderCoaching(coaching);
     $('coach-note').textContent = words.coachDone;
   } catch (err) {
-    if (!signal.aborted) $('coach-note').textContent = err?.message || 'Coaching failed. Please try again.';
+    if (signal.aborted) return;
+    $('coach-note').textContent = words.coachSends;
+    $('coach-error').textContent = coachErrorText(err);
   } finally {
     // A reply for results that are gone must not touch the new ones.
     if (!signal.aborted) {
@@ -283,7 +300,7 @@ function reset() {
   $('file').value = '';
   renderDrop();
   $('save-status').textContent = '';
-  show('setup');
+  goTo('setup', 'file');
 }
 
 // ---------- boot ----------

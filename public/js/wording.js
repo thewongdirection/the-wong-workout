@@ -12,7 +12,7 @@ const WORDING = {
     parts: 'Rep by rep',
   },
   hold: {
-    clip: 'Hold the position for the whole clip, up to 60 seconds.',
+    clip: 'One hold, up to 60 seconds.',
     lengthTip: 'Get into position, hold still, and keep the clip under 60 seconds.',
     grade: 'Grade my hold',
     tracking: 'Tracking your hold…',

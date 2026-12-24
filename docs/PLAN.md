@@ -7,7 +7,7 @@ Repo: `thewongdirection/the-wong-workout` (currently empty).
 
 Steps 1–5 of phase 1 are done: the project lives in this repository, renamed to The Wong Workout.
 
-- Browser app: MediaPipe pose tracking, rep counting, per-rep form checks and scores, and timed holds, for a catalogue of 99 exercises (87 counted in reps, 12 holds) in five areas including Pilates; skeleton overlay; "Save graded video". Fonts, pose model and runtime are self-hosted, so the page loads nothing from third parties.
+- Browser app: MediaPipe pose tracking, rep counting, per-rep form checks and scores, and timed holds, for a catalogue of 99 exercises (87 counted in reps, 12 holds) in five areas including Pilates; skeleton overlay; "Save video". Fonts, pose model and runtime are self-hosted, so the page loads nothing from third parties.
 - `/api/coach`: validates a numbers-only payload, calls Claude (`claude-opus-5-5`, structured JSON output), validates the reply. Runs as a Cloudflare Worker (default host), a Node server or a Vercel function, with a per-client and a global rate limit and a daily budget of Claude calls; the endpoint logic is shared (`server/http-shared.js`).
 - Cloudflare hosting: `wrangler.jsonc` + `cloudflare/worker.js` (Worker with static assets, free plan); rate limits are counted by one Durable Object (`cloudflare/rate-limiter-object.js`); `public/_headers` carries the same headers as the other hosts. The 30 MB heavy pose model is stored as two parts (each under Cloudflare's 25 MiB file limit) and joined in the browser, the same on every host.
 - Web app manifest and icons, CORS allowlist and configurable API URL (groundwork for mobile).

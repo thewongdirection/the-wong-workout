@@ -11,7 +11,6 @@ const RECENT_KEPT = RECENT_SHOWN + 1;
 
 const isKnown = (id) => typeof id === 'string' && Object.hasOwn(EXERCISES, id);
 const joinMeta = (...parts) => parts.filter(Boolean).join(' · ');
-const beta = (exercise) => exercise.maturity === 'beta' && 'Beta';
 
 /** A saved exercise id if it still exists, else the default. */
 export const knownExerciseId = (id) => (isKnown(id) ? id : DEFAULT_EXERCISE_ID);
@@ -28,11 +27,16 @@ export const recentChoices = (recent, currentId) =>
 
 /** Under the selected exercise's name, e.g. "Side view · Timed hold · Beta". */
 export const choiceMeta = (exercise) =>
-  joinMeta(exercise.view === 'side' ? 'Side view' : 'Front view', exercise.mode === 'hold' && 'Timed hold', beta(exercise));
+  joinMeta(exercise.view === 'side' ? 'Side view' : 'Front view', exercise.mode === 'hold' && 'Timed hold', exercise.maturity === 'beta' && 'Beta');
 
-/** Beside a row while browsing: only what differs from a side-view rep exercise. */
-export const rowMeta = (exercise) =>
-  joinMeta(exercise.view !== 'side' && 'Front view', exercise.mode === 'hold' && 'Hold', beta(exercise));
+/** Beside a row while browsing: only what is out of the ordinary. */
+export const rowMeta = (exercise) => (exercise.view === 'side' ? '' : 'Front view');
+
+/** The note under the picker's lists: which exercises are not beta, and what beta means. */
+export function maturityNote() {
+  const names = Object.values(EXERCISES).filter((e) => e.maturity !== 'beta').map((e) => e.name);
+  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)} are the most tested. The rest are beta: their form checks are estimates.`;
+}
 
 /** The tab to open on: the area the selected exercise is in. */
 export const areaOf = (id) => MENU.find((area) => area.id === getExercise(id).area);
