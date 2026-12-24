@@ -2,15 +2,8 @@
 // Vercel function. The platform-neutral logic lives in http-shared.js.
 
 import { createCoachHandler } from './coach-handler.js';
-import {
-  DEFAULT_CLIENT_LIMIT_PER_MIN,
-  DEFAULT_GLOBAL_LIMIT_PER_MIN,
-  addressKey,
-  createCoachRoute,
-  jsonResponse,
-  parseOrigins,
-} from './http-shared.js';
-import { createRateLimiter } from './rate-limit.js';
+import { addressKey, createCoachRoute, jsonResponse, parseOrigins } from './http-shared.js';
+import { coachLimitsFromEnv, createCoachLimiter } from './rate-limit.js';
 
 export function sendJson(res, status, body, extraHeaders = {}) {
   const response = jsonResponse(status, body, extraHeaders);
@@ -28,27 +21,19 @@ export function clientKey(req, trustProxy) {
   return addressKey(forwarded || req.socket?.remoteAddress || 'unknown');
 }
 
-/** Positive integer from an environment variable, or the fallback. */
-function envInt(name, fallback) {
-  const n = Number(process.env[name]);
-  return Number.isInteger(n) && n > 0 ? n : fallback;
-}
-
 /**
  * Node-style (req, res) handler for POST /api/coach with method, size and rate checks.
- * Two limiters: `allow` per client, and `allowGlobal` across all clients, which
- * bounds how many Claude calls (and so how much spend) one instance can make per minute.
+ * The rate limits are counted in this process, so they apply per server instance.
  * Used by both server/server.js and api/coach.js.
  */
 export function createCoachEndpoint({
   handleCoach = createCoachHandler(),
-  allow = createRateLimiter({ max: envInt('COACH_RATE_LIMIT_PER_MIN', DEFAULT_CLIENT_LIMIT_PER_MIN) }),
-  allowGlobal = createRateLimiter({ max: envInt('COACH_GLOBAL_LIMIT_PER_MIN', DEFAULT_GLOBAL_LIMIT_PER_MIN), maxKeys: 1 }),
+  checkLimit = createCoachLimiter(coachLimitsFromEnv(process.env)),
   trustProxy = process.env.TRUST_PROXY === '1',
   allowedOrigins = parseOrigins(process.env.ALLOWED_ORIGINS),
   logger = console,
 } = {}) {
-  const coachRoute = createCoachRoute({ handleCoach, allow, allowGlobal, allowedOrigins, logger });
+  const coachRoute = createCoachRoute({ handleCoach, checkLimit, allowedOrigins, logger });
 
   return async function coachEndpoint(req, res) {
     const { status, headers, body } = await coachRoute({

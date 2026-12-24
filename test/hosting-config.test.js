@@ -6,12 +6,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import {
-  DEFAULT_CLIENT_LIMIT_PER_MIN,
-  DEFAULT_GLOBAL_LIMIT_PER_MIN,
-  SECURITY_HEADERS,
-  VENDOR_CACHE_CONTROL,
-} from '../server/http-shared.js';
+import { SECURITY_HEADERS, VENDOR_CACHE_CONTROL } from '../server/http-shared.js';
 import { createServer, resolveStaticPath } from '../server/server.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -89,19 +84,18 @@ describe('wrangler.jsonc', () => {
     const allowed = (props) => Object.keys(props);
     for (const key of Object.keys(config)) assert.ok(allowed(defs.RawConfig.properties).includes(key), `top-level ${key}`);
     for (const key of Object.keys(config.assets)) assert.ok(allowed(defs.Assets.properties).includes(key), `assets.${key}`);
-    const limiter = defs.RawConfig.properties.ratelimits.items;
-    for (const rl of config.ratelimits) {
-      for (const key of limiter.required) assert.ok(key in rl, `ratelimits[].${key}`);
-      for (const key of Object.keys(rl)) assert.ok(key in limiter.properties, `ratelimits[].${key}`);
-      assert.ok(limiter.properties.simple.properties.period.enum.includes(rl.simple.period));
-      assert.match(rl.namespace_id, /^[1-9]\d*$/);
+    for (const [name, entries, def] of [
+      ['durable_objects.bindings', config.durable_objects.bindings, defs.DurableObjectBindings.items],
+      ['migrations', config.migrations, defs.DurableObjectMigration],
+    ]) {
+      for (const key of entries.flatMap(Object.keys)) assert.ok(allowed(def.properties).includes(key), `${name}[].${key}`);
     }
   });
 
   it('serves public/ through the ASSETS binding and routes the API to the Worker', async () => {
     const config = await load();
     assert.equal(config.name, 'the-wong-workout');
-    assert.equal(config.main, 'cloudflare/worker.js');
+    assert.equal(config.main, 'cloudflare/index.js');
     assert.ok(config.compatibility_flags.includes('nodejs_compat'));
     assert.match(config.compatibility_date, /^\d{4}-\d{2}-\d{2}$/);
     assert.deepEqual(
@@ -112,10 +106,11 @@ describe('wrangler.jsonc', () => {
     assert.equal('account_id' in config, false);
   });
 
-  it('mirrors the Node server rate-limit defaults, each in its own namespace', async () => {
-    const limits = Object.fromEntries((await load()).ratelimits.map((rl) => [rl.name, rl]));
-    assert.deepEqual(limits.COACH_CLIENT_LIMITER.simple, { limit: DEFAULT_CLIENT_LIMIT_PER_MIN, period: 60 });
-    assert.deepEqual(limits.COACH_GLOBAL_LIMITER.simple, { limit: DEFAULT_GLOBAL_LIMIT_PER_MIN, period: 60 });
-    assert.notEqual(limits.COACH_CLIENT_LIMITER.namespace_id, limits.COACH_GLOBAL_LIMITER.namespace_id);
+  it('binds the rate limiter Durable Object, SQLite-backed as the free plan requires', async () => {
+    const config = await load();
+    assert.deepEqual(config.durable_objects.bindings, [{ name: 'COACH_RATE_LIMITER', class_name: 'CoachRateLimiter' }]);
+    assert.deepEqual(config.migrations, [{ tag: 'v1', new_sqlite_classes: ['CoachRateLimiter'] }]);
+    assert.match(await read(config.main), /export const CoachRateLimiter\b/);
+    assert.equal('ratelimits' in config, false); // approximate: they did not enforce in production
   });
 });

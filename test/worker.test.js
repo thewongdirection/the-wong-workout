@@ -2,13 +2,14 @@
 // fake env: no wrangler, network or API key needed.
 
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import Anthropic from '@anthropic-ai/sdk';
 import { analyzeSession } from '../public/js/analyze.js';
 import { buildCoachPayload } from '../public/js/coach-contract.js';
 import { DEFAULT_EFFORT, DEFAULT_MODEL } from '../server/coach-handler.js';
 import { MAX_BODY_BYTES, SECURITY_HEADERS } from '../server/http-shared.js';
-import { bindingLimiter, createWorker } from '../cloudflare/worker.js';
+import { coachRateLimiterClass } from '../cloudflare/rate-limiter-object.js';
+import { createWorker } from '../cloudflare/worker.js';
 import * as S from './helpers/synthetic.js';
 
 const coaching = {
@@ -25,6 +26,10 @@ const payload = buildCoachPayload(
   178,
 );
 
+// The rate limiter object leaves a one-minute timer pending; never wait for a real one.
+beforeEach(() => mock.timers.enable({ apis: ['Date', 'setTimeout'] }));
+afterEach(() => mock.timers.reset());
+
 const silent = { warn() {}, error() {} };
 
 /** A fake Anthropic client; `respond(params)` returns the API response or throws. */
@@ -33,16 +38,20 @@ function fakeClient(respond = () => ({ stop_reason: 'end_turn', content: [{ type
   return { calls, beta: { messages: { create: async (params) => (calls.push(params), respond(params)) } } };
 }
 
-/** A fake Workers rate-limiting binding: allows `limit` calls per key. */
-function fakeLimiter(limit = Infinity) {
-  const counts = new Map();
+/**
+ * A fake Durable Object namespace holding real CoachRateLimiter objects, one per
+ * name, on a plain base class. `env` is what the objects are constructed with.
+ */
+function fakeLimiterNamespace(env = {}) {
+  const CoachRateLimiter = coachRateLimiterClass(class {});
+  const objects = new Map();
   const keys = [];
   return {
+    objects,
     keys,
-    async limit({ key }) {
-      keys.push(key);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-      return { success: counts.get(key) <= limit };
+    getByName(name) {
+      if (!objects.has(name)) objects.set(name, new CoachRateLimiter({}, env));
+      return { check: async (key) => (keys.push(key), objects.get(name).check(key)) };
     },
   };
 }
@@ -58,8 +67,7 @@ function fakeEnv(overrides = {}) {
       },
     },
     ANTHROPIC_API_KEY: 'test-key',
-    COACH_CLIENT_LIMITER: fakeLimiter(),
-    COACH_GLOBAL_LIMITER: fakeLimiter(),
+    COACH_RATE_LIMITER: fakeLimiterNamespace(),
     ...overrides,
   };
 }
@@ -209,58 +217,87 @@ describe('Cloudflare Worker: /api/coach', () => {
 });
 
 describe('Cloudflare Worker: rate limits', () => {
-  it('limits each client (429 with Retry-After) before the global limit is counted', async () => {
-    const client = fakeLimiter(2);
-    const global = fakeLimiter();
-    const { call } = setup({ env: { COACH_CLIENT_LIMITER: client, COACH_GLOBAL_LIMITER: global } });
-    const statuses = [];
-    for (let i = 0; i < 3; i++) statuses.push((await call(post())).status);
-    assert.deepEqual(statuses, [200, 200, 429]);
+  const statuses = async (call, ips) => {
+    const seen = [];
+    for (const ip of ips) seen.push((await call(post(undefined, { ip }))).status);
+    return seen;
+  };
+  const times = (n, value) => Array(n).fill(value);
+
+  it('refuses the 11th request from one client in a minute, but not another client', async () => {
+    const { client, call } = setup();
+    assert.deepEqual(await statuses(call, times(10, '203.0.113.9')), times(10, 200));
     const res = await call(post());
+    assert.equal(res.status, 429);
     assert.equal(res.headers.get('retry-after'), '60');
     assert.deepEqual(await res.json(), { error: 'Too many requests. Please wait a minute.' });
     assertApiHeaders(res);
-    assert.equal(global.keys.length, 2);
-    assert.equal((await call(post(undefined, { ip: '198.51.100.1' }))).status, 200); // another client
+    assert.equal(client.calls.length, 10);
+    assert.equal((await call(post(undefined, { ip: '198.51.100.1' }))).status, 200);
   });
 
-  it('caps all clients together under one constant key', async () => {
-    const global = fakeLimiter(2);
-    const { call } = setup({ env: { COACH_GLOBAL_LIMITER: global } });
-    const statuses = [];
-    for (let i = 0; i < 4; i++) statuses.push((await call(post(undefined, { ip: `198.51.100.${i}` }))).status);
-    assert.deepEqual(statuses, [200, 200, 429, 429]);
+  it('caps all clients together, in one object', async () => {
+    const limiter = fakeLimiterNamespace({ COACH_GLOBAL_LIMIT_PER_MIN: '2' });
+    const { client, call } = setup({ env: { COACH_RATE_LIMITER: limiter } });
+    assert.deepEqual(await statuses(call, ['198.51.100.1', '198.51.100.2', '198.51.100.3']), [200, 200, 429]);
     const res = await call(post(undefined, { ip: '192.0.2.7' }));
     assert.equal(res.headers.get('retry-after'), '60');
     assert.deepEqual(await res.json(), { error: 'The coach is busy right now. Please try again in a minute.' });
-    assert.equal(new Set(global.keys).size, 1);
+    assert.equal(client.calls.length, 2);
+    assert.equal(limiter.objects.size, 1);
+  });
+
+  it('does not spend the global limit on requests a client limit refuses', async () => {
+    const limiter = fakeLimiterNamespace({ COACH_RATE_LIMIT_PER_MIN: '1', COACH_GLOBAL_LIMIT_PER_MIN: '2' });
+    const { call } = setup({ env: { COACH_RATE_LIMITER: limiter } });
+    assert.deepEqual(
+      await statuses(call, [...times(4, '198.51.100.1'), '198.51.100.2', '198.51.100.3']),
+      [200, 429, 429, 429, 200, 429],
+    );
+  });
+
+  it('allows a client again after its window, and keeps the object in memory until then', async (t) => {
+    const clear = t.mock.method(globalThis, 'clearTimeout');
+    const start = t.mock.method(globalThis, 'setTimeout');
+    const { call } = setup({ env: { COACH_RATE_LIMITER: fakeLimiterNamespace({ COACH_RATE_LIMIT_PER_MIN: '1' }) } });
+    assert.deepEqual(await statuses(call, times(2, '203.0.113.9')), [200, 429]);
+    // Each check replaces the pending timer that stops the idle object being hibernated.
+    assert.deepEqual(start.mock.calls.map((c) => c.arguments[1]), [60_000, 60_000]);
+    assert.equal(clear.mock.calls.at(-1).arguments[0], start.mock.calls[0].result);
+    mock.timers.tick(59_999);
+    assert.deepEqual(await statuses(call, ['203.0.113.9']), [429]);
+    mock.timers.tick(1);
+    assert.deepEqual(await statuses(call, ['203.0.113.9']), [200]);
   });
 
   it('keys clients by CF-Connecting-IP, with IPv6 by /64', async () => {
-    const client = fakeLimiter();
-    const { call } = setup({ env: { COACH_CLIENT_LIMITER: client } });
+    const limiter = fakeLimiterNamespace();
+    const { call } = setup({ env: { COACH_RATE_LIMITER: limiter } });
     await call(post(undefined, { ip: '2001:db8:1:2::1' }));
     await call(post(undefined, { ip: '2001:DB8:1:2:ffff::9' }));
     await call(post(undefined, { ip: '203.0.113.5', headers: { 'X-Forwarded-For': '1.1.1.1' } }));
-    assert.deepEqual(client.keys, ['2001:db8:1:2::/64', '2001:db8:1:2::/64', '203.0.113.5']);
+    assert.deepEqual(limiter.keys, ['2001:db8:1:2::/64', '2001:db8:1:2::/64', '203.0.113.5']);
   });
 
-  it('without a binding, allows the request and logs a warning (explicit fail-open)', async () => {
-    const warnings = [];
-    const allow = bindingLimiter(undefined, 'COACH_CLIENT_LIMITER', { warn: (m) => warnings.push(m) });
-    assert.equal(await allow('x'), true);
-    assert.match(warnings[0], /COACH_CLIENT_LIMITER/);
-
-    const { call } = setup({ env: { COACH_CLIENT_LIMITER: undefined, COACH_GLOBAL_LIMITER: undefined } });
-    assert.equal((await call(post())).status, 200);
-  });
-
-  it('fails closed with a generic 500 if the binding itself errors', async () => {
-    const broken = { limit: async () => { throw new Error('binding down'); } };
-    const res = await setup({ env: { COACH_GLOBAL_LIMITER: broken } }).call(post());
-    assert.equal(res.status, 500);
-    assert.deepEqual(await res.json(), { error: 'Something went wrong.' });
-  });
+  const failing = (check) => ({ getByName: () => ({ check }) });
+  for (const [name, limiter, detail] of [
+    ['the binding is missing', undefined, /COACH_RATE_LIMITER/],
+    ['the call to the object fails', failing(async () => { throw new Error('object down'); }), /object down/],
+  ]) {
+    it(`fails closed with a 503 when ${name}, without creating a Claude client`, async () => {
+      const warnings = [];
+      const worker = createWorker({
+        createClient: () => assert.fail('no Claude client'),
+        logger: { ...silent, warn: (m) => warnings.push(m) },
+      });
+      const res = await worker.fetch(post(), fakeEnv({ COACH_RATE_LIMITER: limiter }));
+      assert.equal(res.status, 503);
+      assertApiHeaders(res);
+      assert.deepEqual(await res.json(), { error: 'The coach is unavailable right now. Please try again later.' });
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0], detail);
+    });
+  }
 });
 
 describe('Cloudflare Worker: CORS', () => {

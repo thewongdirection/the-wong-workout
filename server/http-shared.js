@@ -5,11 +5,11 @@
 export const COACH_PATH = '/api/coach';
 export const MAX_BODY_BYTES = 16 * 1024;
 
-/** Default coach request limits per minute: per client, and across all clients. */
-export const DEFAULT_CLIENT_LIMIT_PER_MIN = 10;
-export const DEFAULT_GLOBAL_LIMIT_PER_MIN = 60;
-/** The key the global limiter counts every request under. */
-export const GLOBAL_LIMIT_KEY = 'all';
+/** What a refused client is told, by the reason `checkLimit` gives. */
+const LIMIT_MESSAGES = {
+  client: 'Too many requests. Please wait a minute.',
+  global: 'The coach is busy right now. Please try again in a minute.',
+};
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -149,13 +149,14 @@ export function jsonResponse(status, body, extraHeaders = {}) {
 /**
  * The /api/coach logic, independent of the platform: method, CORS, rate-limit,
  * body and error handling around `handleCoach(body) -> {status, body}`.
- * `allow(key)` and `allowGlobal(key)` may return a boolean or a promise of one, so
- * the Node in-memory limiter and Cloudflare's rate-limiting binding both fit.
+ * `checkLimit(clientKey)` returns {allowed, reason?} or a promise of it (see
+ * createCoachLimiter in rate-limit.js). If it fails, the request is refused:
+ * without a working limiter nothing would bound Claude spend.
  *
  * Returns `coachRoute(request) -> {status, headers, body}` where request is
  * {method, origin, clientKey, contentType, chunks}; body is a string, or null.
  */
-export function createCoachRoute({ handleCoach, allow, allowGlobal, allowedOrigins = new Set(), logger = console }) {
+export function createCoachRoute({ handleCoach, checkLimit, allowedOrigins = new Set(), logger = console }) {
   return async function coachRoute({ method, origin, clientKey, contentType, chunks }) {
     const cors = corsHeaders(origin, allowedOrigins);
     const send = (status, body, extra = {}) => jsonResponse(status, body, { ...cors, ...extra });
@@ -165,12 +166,14 @@ export function createCoachRoute({ handleCoach, allow, allowGlobal, allowedOrigi
         return { status: 204, headers: { ...SECURITY_HEADERS, ...cors }, body: null };
       }
       if (method !== 'POST') return send(405, { error: 'Method not allowed' }, { Allow: 'POST' });
-      if (!(await allow(clientKey))) {
-        return send(429, { error: 'Too many requests. Please wait a minute.' }, { 'Retry-After': '60' });
+      let limit;
+      try {
+        limit = await checkLimit(clientKey);
+      } catch (err) {
+        logger.warn?.(`coach: rate limiter unavailable, request refused: ${err?.message}`);
+        return send(503, { error: 'The coach is unavailable right now. Please try again later.' });
       }
-      if (!(await allowGlobal(GLOBAL_LIMIT_KEY))) {
-        return send(429, { error: 'The coach is busy right now. Please try again in a minute.' }, { 'Retry-After': '60' });
-      }
+      if (!limit.allowed) return send(429, { error: LIMIT_MESSAGES[limit.reason] }, { 'Retry-After': '60' });
       const { status, body } = await handleCoach(await readJsonBody({ contentType, chunks }));
       return send(status, body);
     } catch (err) {
