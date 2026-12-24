@@ -96,7 +96,7 @@ describe('CORS', () => {
     before(async () => {
       const coachEndpoint = createCoachEndpoint({
         handleCoach: async () => ({ status: 200, body: { coaching } }),
-        checkLimit: createCoachLimiter({ clientMax: 100 }),
+        limiter: createCoachLimiter({ clientMax: 100 }),
         allowedOrigins: allowed,
         logger: { error() {} },
       });

@@ -16,13 +16,15 @@
     "run_worker_first": ["/api/*"]
   },
   // Keep the variables set in the dashboard (COACH_MODEL, COACH_EFFORT, ALLOWED_ORIGINS,
-  // COACH_RATE_LIMIT_PER_MIN, COACH_GLOBAL_LIMIT_PER_MIN) across deploys.
+  // COACH_RATE_LIMIT_PER_MIN, COACH_GLOBAL_LIMIT_PER_MIN, COACH_DAILY_LIMIT) across deploys.
+  // They override the defaults in this repository, so changing a default does not change them.
   "keep_vars": true,
-  // Counts coach requests against the rate limits. Without it the coach API answers 503.
+  // Counts coach requests against the per-minute and daily limits. Without it the coach API answers 503.
   "durable_objects": {
     "bindings": [{ "name": "COACH_RATE_LIMITER", "class_name": "CoachRateLimiter" }]
   },
-  // The free plan only allows SQLite-backed Durable Objects (this one stores nothing).
+  // The free plan only allows SQLite-backed Durable Objects (this one stores one
+  // small record: the day's count of Claude calls).
   // Applied migrations must not be edited; add a new tag to rename or delete the class.
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CoachRateLimiter"] }]
 }

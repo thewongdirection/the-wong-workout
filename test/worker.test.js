@@ -10,6 +10,7 @@ import { DEFAULT_EFFORT, DEFAULT_MODEL } from '../server/coach-handler.js';
 import { MAX_BODY_BYTES, SECURITY_HEADERS } from '../server/http-shared.js';
 import { coachRateLimiterClass } from '../cloudflare/rate-limiter-object.js';
 import { createWorker } from '../cloudflare/worker.js';
+import { fakeStorage } from './helpers/storage.js';
 import * as S from './helpers/synthetic.js';
 
 const coaching = {
@@ -40,18 +41,20 @@ function fakeClient(respond = () => ({ stop_reason: 'end_turn', content: [{ type
 
 /**
  * A fake Durable Object namespace holding real CoachRateLimiter objects, one per
- * name, on a plain base class. `env` is what the objects are constructed with.
+ * name, on a plain base class. `env` and `storage` are what the objects are constructed
+ * with; `calls` lists every RPC made.
  */
-function fakeLimiterNamespace(env = {}) {
+function fakeLimiterNamespace(env = {}, storage = fakeStorage()) {
   const CoachRateLimiter = coachRateLimiterClass(class {});
   const objects = new Map();
-  const keys = [];
+  const calls = [];
+  const rpc = (name, method) => async (...args) => (calls.push([method, ...args]), objects.get(name)[method](...args));
   return {
     objects,
-    keys,
+    calls,
     getByName(name) {
-      if (!objects.has(name)) objects.set(name, new CoachRateLimiter({}, env));
-      return { check: async (key) => (keys.push(key), objects.get(name).check(key)) };
+      if (!objects.has(name)) objects.set(name, new CoachRateLimiter({ storage }, env));
+      return { checkClient: rpc(name, 'checkClient'), takeGlobal: rpc(name, 'takeGlobal') };
     },
   };
 }
@@ -262,8 +265,8 @@ describe('Cloudflare Worker: rate limits', () => {
     const { call } = setup({ env: { COACH_RATE_LIMITER: fakeLimiterNamespace({ COACH_RATE_LIMIT_PER_MIN: '1' }) } });
     assert.deepEqual(await statuses(call, times(2, '203.0.113.9')), [200, 429]);
     // Each check replaces the pending timer that stops the idle object being hibernated.
-    assert.deepEqual(start.mock.calls.map((c) => c.arguments[1]), [60_000, 60_000]);
-    assert.equal(clear.mock.calls.at(-1).arguments[0], start.mock.calls[0].result);
+    assert.deepEqual(start.mock.calls.map((c) => c.arguments[1]), [60_000, 60_000, 60_000]); // two for the first request
+    assert.equal(clear.mock.calls.at(-1).arguments[0], start.mock.calls.at(-2).result);
     mock.timers.tick(59_999);
     assert.deepEqual(await statuses(call, ['203.0.113.9']), [429]);
     mock.timers.tick(1);
@@ -276,24 +279,66 @@ describe('Cloudflare Worker: rate limits', () => {
     await call(post(undefined, { ip: '2001:db8:1:2::1' }));
     await call(post(undefined, { ip: '2001:DB8:1:2:ffff::9' }));
     await call(post(undefined, { ip: '203.0.113.5', headers: { 'X-Forwarded-For': '1.1.1.1' } }));
-    assert.deepEqual(limiter.keys, ['2001:db8:1:2::/64', '2001:db8:1:2::/64', '203.0.113.5']);
+    const keys = limiter.calls.filter(([method]) => method === 'checkClient').map(([, key]) => key);
+    assert.deepEqual(keys, ['2001:db8:1:2::/64', '2001:db8:1:2::/64', '203.0.113.5']);
   });
 
-  const failing = (check) => ({ getByName: () => ({ check }) });
+  it('calls only the client-level method for an invalid body', async () => {
+    const limiter = fakeLimiterNamespace();
+    const { call } = setup({ env: { COACH_RATE_LIMITER: limiter } });
+    for (const body of ['{}', '{not json', JSON.stringify({ ...payload, repCount: 0, reps: [], checks: [] })]) {
+      assert.equal((await call(post(body))).status, 400);
+    }
+    assert.deepEqual(limiter.calls, times(3, ['checkClient', '203.0.113.9']));
+    assert.equal((await call(post())).status, 200);
+    assert.deepEqual(limiter.calls.slice(3), [['checkClient', '203.0.113.9'], ['takeGlobal']]);
+  });
+
+  it('refuses a wrong content type or an oversized Content-Length without calling the limiter', async () => {
+    const limiter = fakeLimiterNamespace();
+    const { call } = setup({ env: { COACH_RATE_LIMITER: limiter } });
+    assert.equal((await call(post('{}', { type: 'text/plain' }))).status, 415);
+    assert.equal((await call(post('{}', { headers: { 'Content-Length': String(MAX_BODY_BYTES + 1) } }))).status, 413);
+    assert.deepEqual(limiter.calls, []);
+  });
+
+  it('stops at the daily budget until UTC midnight, even if the object is rebuilt', async () => {
+    mock.timers.setTime(Date.UTC(2026, 11, 24, 23, 0, 0));
+    const storage = fakeStorage();
+    const env = { COACH_DAILY_LIMIT: '2' };
+    const rebuilt = () => setup({ env: { COACH_RATE_LIMITER: fakeLimiterNamespace(env, storage) } });
+    assert.deepEqual(await statuses(rebuilt().call, ['198.51.100.1']), [200]);
+    assert.deepEqual(await statuses(rebuilt().call, ['198.51.100.2']), [200]);
+    const { client, call } = rebuilt();
+    const res = await call(post());
+    assert.equal(res.status, 429);
+    assert.equal(res.headers.get('retry-after'), '3600');
+    assert.deepEqual(await res.json(), { error: "The coach has reached today's limit. Please try again tomorrow." });
+    assert.equal(client.calls.length, 0);
+    assert.equal(storage.puts.length, 2); // one small write per Claude call, none for a refusal
+    mock.timers.tick(3_600_000);
+    assert.deepEqual(await statuses(call, ['203.0.113.9']), [200]);
+  });
+
+  const failing = (methods) => ({ getByName: () => methods });
+  const down = async () => { throw new Error('object down'); };
   for (const [name, limiter, detail] of [
     ['the binding is missing', undefined, /COACH_RATE_LIMITER/],
-    ['the call to the object fails', failing(async () => { throw new Error('object down'); }), /object down/],
+    ['the call to the object fails', failing({ checkClient: down }), /object down/],
+    ['taking a global slot fails', failing({ checkClient: async () => ({ allowed: true }), takeGlobal: down }), /object down/],
   ]) {
-    it(`fails closed with a 503 when ${name}, without creating a Claude client`, async () => {
+    it(`fails closed with a 503 when ${name}, without calling Claude`, async () => {
       const warnings = [];
+      const client = fakeClient();
       const worker = createWorker({
-        createClient: () => assert.fail('no Claude client'),
+        createClient: () => client,
         logger: { ...silent, warn: (m) => warnings.push(m) },
       });
       const res = await worker.fetch(post(), fakeEnv({ COACH_RATE_LIMITER: limiter }));
       assert.equal(res.status, 503);
       assertApiHeaders(res);
       assert.deepEqual(await res.json(), { error: 'The coach is unavailable right now. Please try again later.' });
+      assert.equal(client.calls.length, 0);
       assert.equal(warnings.length, 1);
       assert.match(warnings[0], detail);
     });
