@@ -7,12 +7,17 @@ import { readDuration, seek, waitForEvent } from '../public/js/video.js';
 class FakeVideo extends EventTarget {
   #time = 0;
 
-  /** reportedDuration: what the browser says before scanning (Infinity for MediaRecorder WebM). */
-  constructor({ duration = 1, reportedDuration = duration, answersSeeks = true } = {}) {
+  /**
+   * reportedDuration: what the browser says before scanning (Infinity for MediaRecorder WebM).
+   * lastFrame: seeks past it are never answered, like an Android recording whose sound runs on.
+   */
+  constructor({ duration = 1, reportedDuration = duration, answersSeeks = true, lastFrame = Infinity } = {}) {
     super();
     this.realDuration = duration;
     this.duration = reportedDuration;
     this.answersSeeks = answersSeeks;
+    this.lastFrame = lastFrame;
+    this.loads = 0;
     this.seeks = [];
   }
 
@@ -22,7 +27,7 @@ class FakeVideo extends EventTarget {
 
   set currentTime(t) {
     this.seeks.push(t);
-    if (!this.answersSeeks) return;
+    if (!this.answersSeeks || t > this.lastFrame) return;
     setTimeout(() => {
       if (this.duration === Infinity && t >= this.realDuration) {
         this.duration = this.realDuration;
@@ -31,6 +36,11 @@ class FakeVideo extends EventTarget {
       this.#time = Math.min(t, this.duration);
       this.dispatchEvent(new Event('seeked'));
     }, 1);
+  }
+
+  load() {
+    this.loads++;
+    setTimeout(() => this.dispatchEvent(new Event('loadeddata')), 1);
   }
 }
 
@@ -92,6 +102,28 @@ describe('PoseTracker.track', () => {
     const frames = await tracker.track(new FakeVideo({ duration: 0.5, reportedDuration: Infinity }), { fps: 10 });
     assert.equal(frames.length, 5);
     assert.ok(frames.every((f) => f.landmarks?.length === 1));
+  });
+
+  it('grades what it has when the pictures end before the stated duration', async () => {
+    const video = new FakeVideo({ duration: 2, lastFrame: 1.9 });
+    const frames = await new PoseTracker(fakeLandmarker()).track(video, { fps: 10 });
+    assert.equal(frames.length, 19);
+    assert.ok(frames.at(-1).t <= 1.9);
+    assert.equal(video.loads, 1); // the stuck element is reset for playback
+  });
+
+  it('still fails when the video stops answering part-way through', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const video = new FakeVideo({ duration: 2, lastFrame: 1 });
+    const outcome = new PoseTracker(fakeLandmarker()).track(video, { fps: 10 }).then(() => 'graded', (err) => err.message);
+    let result;
+    outcome.then((r) => (result = r));
+    for (let i = 0; i < 40 && !result; i++) {
+      await new Promise(setImmediate);
+      t.mock.timers.tick(1000);
+    }
+    assert.match(result, /stopped responding/);
+    assert.equal(video.loads, 0);
   });
 
   it('stops promptly when cancelled during a seek that never finishes', async () => {

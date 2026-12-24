@@ -3,7 +3,7 @@
 
 import { FilesetResolver, PoseLandmarker } from '../vendor/tasks-vision/vision_bundle.mjs';
 import { MODELS, modelParts } from './models.js';
-import { abortError, readDuration, seek } from './video.js';
+import { abortError, loadVideo, readDuration, seek, VideoTimeoutError } from './video.js';
 
 const VENDOR = new URL('../vendor/', import.meta.url);
 
@@ -91,6 +91,27 @@ export async function fetchModel(model, { onProgress, signal, fetchImpl, subtle 
   return bytes;
 }
 
+/** Past this share of a clip, a seek that gets no answer means the pictures have run out. */
+const CLIP_END_SHARE = 0.9;
+const CLIP_END_TIMEOUT_MS = 4000;
+
+/**
+ * Seek to time t; false when the clip has no more frames. A phone's recording often
+ * claims to last longer than its last frame (the sound runs on), and Android then never
+ * answers a seek past it. That video element may be stuck, so it is loaded afresh.
+ */
+async function reachFrame(video, t, duration, signal) {
+  const nearEnd = t >= duration * CLIP_END_SHARE;
+  try {
+    await seek(video, t, nearEnd ? { signal, timeoutMs: CLIP_END_TIMEOUT_MS } : { signal });
+    return true;
+  } catch (err) {
+    if (!nearEnd || !(err instanceof VideoTimeoutError)) throw err;
+    await loadVideo(video, video.src, { signal });
+    return false;
+  }
+}
+
 export class PoseTracker {
   static #cache = new Map();
 
@@ -153,7 +174,7 @@ export class PoseTracker {
     const frames = [];
     for (let t = step / 2; t < duration; t += step) {
       if (signal?.aborted) throw abortError();
-      await seek(video, t, { signal });
+      if (!(await reachFrame(video, t, duration, signal))) break;
       this.#clockMs += Math.max(1, Math.round(step * 1000));
       const result = this.#landmarker.detectForVideo(video, this.#clockMs);
       const pose = result.landmarks?.[0];

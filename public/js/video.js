@@ -4,6 +4,13 @@
 
 export const VIDEO_TIMEOUT_MS = 15_000;
 
+/** The video gave no answer in time, as opposed to reporting an error. */
+export class VideoTimeoutError extends Error {
+  constructor() {
+    super('The video stopped responding. Please try again.');
+  }
+}
+
 export const abortError = () => new DOMException('Cancelled', 'AbortError');
 
 /**
@@ -23,7 +30,7 @@ export function waitForEvent(target, event, { signal, timeoutMs = VIDEO_TIMEOUT_
     const onEvent = () => until() && settle(resolve);
     const onError = () => settle(reject, new Error(failMessage));
     const onAbort = () => settle(reject, abortError());
-    const timer = setTimeout(() => settle(reject, new Error('The video stopped responding. Please try again.')), timeoutMs);
+    const timer = setTimeout(() => settle(reject, new VideoTimeoutError()), timeoutMs);
     target.addEventListener(event, onEvent);
     target.addEventListener('error', onError);
     signal?.addEventListener('abort', onAbort);
