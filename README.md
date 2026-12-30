@@ -35,6 +35,7 @@ video ──► MediaPipe Pose (in browser) ──► 33 landmarks / frame
 | `public/js/app.js` | Wires the page together: setup, grading, playback, coaching and saving. |
 | `public/js/picker.js`, `exercise-choice.js` | The exercise picker dialog, and the pure logic behind it (recent list, row text, search view). |
 | `public/js/report.js`, `results.js` | What the results panel says for reps and for holds (pure), and putting it on the page. `wording.js` has the other words that differ between the two. |
+| `public/js/muscle-map.js`, `muscle-data.js`, `muscle-paths.js` | The muscle map on the results screen: drawing it, which muscles each exercise works (MoveKit data, CC BY 4.0), and the shapes (MIT). Loaded once there are results. |
 | `public/js/dom.js`, `prefs.js`, `units.js` | Small helpers: DOM, the setup remembered in this browser, height and time formats. |
 | `public/js/overlay.js`, `recorder.js` | Skeleton/HUD drawing and "Save video" (MediaRecorder). |
 | `public/js/theme-boot.js`, `theme.js` | System/Light/Dark choice: the first applies a saved choice before first paint, the second runs the switch. All colours are tokens at the top of `public/styles.css`. |
@@ -66,7 +67,7 @@ video ──► MediaPipe Pose (in browser) ──► 33 landmarks / frame
   equipment: 'barbell', aliases: ['barbell front squat'], setup: SQUAT_SIDE },
 ```
 
-The tests pick it up: they check the definition, count three synthetic reps (or time a synthetic hold) and send it through the coach contract. If its range of motion differs from its pattern's, add the range to `test/helpers/patterns.js`. A new kind of movement needs a new pattern, built from the shared checks, and one synthetic fault per check.
+Also add its muscles to `public/js/muscle-data.js`, or its id to `NO_MUSCLE_DATA` there. The tests pick the exercise up: they check the definition, count three synthetic reps (or time a synthetic hold) and send it through the coach contract. If its range of motion differs from its pattern's, add the range to `test/helpers/patterns.js`. A new kind of movement needs a new pattern, built from the shared checks, and one synthetic fault per check.
 
 - **Maturity.** The original four (bicep curl, squat, push-up, pull-up) are marked `calibrated`; everything else is `beta`: its thresholds are reasoned from biomechanics, not tuned on footage. The coach is told, so that it words borderline results carefully. (The original four have only been tuned on synthetic poses so far too; see `docs/PLAN.md`.)
 - **View.** Side-view exercises are graded on the body side that is easiest to see. Front-view exercises need both sides visible and can compare them.
@@ -227,4 +228,4 @@ The suite drives the analysis with synthetic pose data (clean reps, partial rang
 
 ## Credits
 
-Pose tracking by [MediaPipe](https://developers.google.com/mediapipe) (Apache 2.0). Archivo font by the Archivo Project Authors (SIL Open Font License 1.1), via [Fontsource](https://fontsource.org). Coaching by [Claude](https://www.anthropic.com/claude). See `THIRD_PARTY_NOTICES.md`.
+Pose tracking by [MediaPipe](https://developers.google.com/mediapipe) (Apache 2.0). Archivo font by the Archivo Project Authors (SIL Open Font License 1.1), via [Fontsource](https://fontsource.org). Coaching by [Claude](https://www.anthropic.com/claude). Muscle data and drawing by [MoveKit](https://movekit.com) (CC BY 4.0 and MIT). See `THIRD_PARTY_NOTICES.md`.
