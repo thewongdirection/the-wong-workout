@@ -207,6 +207,20 @@ function renderResults() {
   video.currentTime = 0;
   goTo('results', 'results-title');
   startOverlay();
+  showMuscles();
+}
+
+/** The muscle map is an extra: it loads after the results are up, and they stand without it. */
+async function showMuscles() {
+  const { session, exercise, analysis } = state;
+  $('muscles-section').hidden = true;
+  if (!hasWork(analysis.summary)) return;
+  try {
+    const { renderMuscleMap } = await import('./muscle-map.js');
+    if (state.session === session) renderMuscleMap(exercise.id);
+  } catch (err) {
+    console.warn('The muscle map could not be loaded.', err);
+  }
 }
 
 /** Play from just before a rep, hold or break. */
