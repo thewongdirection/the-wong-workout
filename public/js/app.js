@@ -6,6 +6,7 @@ import { $ } from './dom.js';
 import { addRecent, choiceMeta, cleanRecent, knownExerciseId } from './exercise-choice.js';
 import { getExercise } from './exercises.js';
 import { drawOverlay, labelZoom } from './overlay.js';
+import { QUALITY } from './models.js';
 import { initPicker } from './picker.js';
 import { coachErrorText, defaultQuality, keepScreenOn, requestCoaching, saveFile, savesData } from './platform.js';
 import { loadPrefs, savePrefs } from './prefs.js';
@@ -151,7 +152,7 @@ async function grade(event) {
   setProgress('Loading the AI model…', 0, 'Downloaded once, then cached by your browser.');
 
   try {
-    const { PoseTracker, QUALITY } = await import('./pose.js');
+    const { PoseTracker } = await import('./pose.js');
     const tracker = await PoseTracker.load(quality, { signal, onProgress: (got, total) => {
       setProgress('Loading the AI model…', total ? got / total : 0, total ? `${mb(got)} of ${mb(total)} MB` : `${mb(got)} MB`);
     } });

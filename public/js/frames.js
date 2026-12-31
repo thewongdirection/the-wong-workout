@@ -9,37 +9,41 @@ import { abortError, fitWithin, loadVideo, seek, VideoTimeoutError } from './vid
 
 /** Longest side of the copies. The model looks at 256 px crops, so more only costs memory. */
 const COPY_SIZE = 960;
-/** Frames copied before playback pauses for them to be tracked. Bounds memory. */
-const BATCH = 12;
+/** Copies waiting to be tracked before playback pauses. Bounds memory. */
+const MAX_WAITING = 12;
 const STALL_MS = 5000;
 /** Past this share of a clip, a stall is taken as the end of its frames. */
 const CLIP_END_SHARE = 0.9;
 
 const pageHidden = () => Boolean(globalThis.document?.hidden);
 
-/**
- * Yield {t, image} about every 1/fps seconds. An image is only valid until the next
- * one is asked for. The video must be visible, or browsers may not report its frames.
- */
-export async function* readFrames(video, { fps, duration, signal, createCanvas = () => document.createElement('canvas') }) {
-  const step = 1 / fps;
-  const size = fitWithin(video, COPY_SIZE);
-  const canvases = Array.from({ length: BATCH }, () => Object.assign(createCanvas(), size));
-  const copyTo = (canvas) => {
-    canvas.getContext('2d', { alpha: false }).drawImage(video, 0, 0, size.width, size.height);
-    return canvas;
+/** A function that copies the video's current picture into a new ImageBitmap. */
+function frameCopier(video) {
+  const { width, height } = fitWithin(video, COPY_SIZE);
+  const canvas = new OffscreenCanvas(width, height);
+  const ctx = canvas.getContext('2d', { alpha: false });
+  return () => {
+    ctx.drawImage(video, 0, 0, width, height);
+    return canvas.transferToImageBitmap();
   };
+}
 
+/**
+ * Yield {t, image} about every 1/fps seconds; the caller must close each image. The
+ * video must be visible, or browsers may not report its frames. `background` says the
+ * caller leaves the page free while it handles a frame, so the clip can play on
+ * meanwhile; if not, frames shown in that time would be missed.
+ */
+export async function* readFrames(video, { fps, duration, signal, background, copyFrame = frameCopier(video) }) {
+  const step = 1 / fps;
   let last = null;
   const nearEnd = () => last !== null && last >= duration * CLIP_END_SHARE;
   try {
     if (video.requestVideoFrameCallback) {
       try {
-        while (!video.ended) {
-          for (const frame of await playBatch(video, { canvases, copyTo, step, after: last, signal })) {
-            last = frame.t;
-            yield frame;
-          }
+        for await (const frame of playFrames(video, { step, background, copyFrame, signal })) {
+          last = frame.t;
+          yield frame;
         }
         return;
       } catch (err) {
@@ -51,59 +55,83 @@ export async function* readFrames(video, { fps, duration, signal, createCanvas =
     for (let t = last === null ? step / 2 : last + step; t < duration; t += step) {
       await seek(video, t, { signal, timeoutMs: nearEnd() ? STALL_MS : undefined });
       last = t;
-      yield { t, image: copyTo(canvases[0]) };
+      yield { t, image: copyFrame() };
     }
   } catch (err) {
     if (!(err instanceof VideoTimeoutError && nearEnd())) throw err;
-  } finally {
-    video.pause();
   }
 }
 
-/** Play until every canvas holds a frame, or the clip ends; resolves to the frames, paused. */
-function playBatch(video, { canvases, copyTo, step, after, signal }) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(abortError());
-    const frames = [];
-    let due = after === null ? 0 : after + step;
-    let request;
-    let timer;
-    const settle = (fn, value) => {
-      clearTimeout(timer);
-      video.cancelVideoFrameCallback(request);
-      video.removeEventListener('ended', onEnded);
-      video.removeEventListener('error', onError);
-      signal?.removeEventListener('abort', onAbort);
-      video.pause();
-      fn(value);
-    };
-    const onEnded = () => settle(resolve, frames);
-    const onError = () => settle(reject, new Error('The video could not be decoded.'));
-    const onAbort = () => settle(reject, abortError());
-    // Browsers stop playback in a hidden tab, which is not a stall.
-    const onQuiet = () => {
-      if (pageHidden()) watch();
-      else if (frames.length) settle(resolve, frames); // keep these; the next batch reports a real stall
-      else settle(reject, new VideoTimeoutError());
-    };
-    const watch = () => {
-      clearTimeout(timer);
-      timer = setTimeout(onQuiet, STALL_MS);
-    };
-    const onFrame = (_, { mediaTime }) => {
-      watch();
-      if (mediaTime >= due - step / 4) { // frame times jitter
-        frames.push({ t: mediaTime, image: copyTo(canvases[frames.length]) });
-        due = mediaTime + step;
-      }
-      if (frames.length === canvases.length) settle(resolve, frames);
-      else request = video.requestVideoFrameCallback(onFrame);
-    };
-    video.addEventListener('ended', onEnded);
-    video.addEventListener('error', onError);
-    signal?.addEventListener('abort', onAbort);
-    request = video.requestVideoFrameCallback(onFrame);
+/** Play the clip, yielding copies of its frames. Pauses while too many are waiting. */
+async function* playFrames(video, { step, background, copyFrame, signal }) {
+  const waiting = [];
+  const resumeAt = background ? MAX_WAITING / 2 : 0;
+  let holding = false; // paused by us, to let the caller catch up
+  let failure = null;
+  let due = 0;
+  let request;
+  let timer;
+  let wake = () => {};
+
+  const fail = (err) => {
+    failure ??= err;
+    wake();
+  };
+  // Browsers stop playback in a hidden tab, which is not a stall.
+  const onQuiet = () => (pageHidden() ? watch() : fail(new VideoTimeoutError()));
+  const watch = () => {
+    clearTimeout(timer);
+    if (!holding) timer = setTimeout(onQuiet, STALL_MS);
+  };
+  const play = () => {
+    holding = false;
     watch();
     video.play().catch(() => {}); // if it never plays, `watch` reports it
-  });
+  };
+  const hold = () => {
+    holding = true;
+    clearTimeout(timer);
+    video.pause();
+  };
+  const onFrame = (_, { mediaTime }) => {
+    request = video.requestVideoFrameCallback(onFrame);
+    watch();
+    if (mediaTime < due - step / 4) return; // frame times jitter
+    waiting.push({ t: mediaTime, image: copyFrame() });
+    due = mediaTime + step;
+    if (waiting.length >= MAX_WAITING) hold();
+    wake();
+  };
+  const onEnded = () => {
+    clearTimeout(timer);
+    wake();
+  };
+  const onError = () => fail(new Error('The video could not be decoded.'));
+  const onAbort = () => fail(abortError());
+
+  video.addEventListener('ended', onEnded);
+  video.addEventListener('error', onError);
+  signal?.addEventListener('abort', onAbort);
+  request = video.requestVideoFrameCallback(onFrame);
+  try {
+    play();
+    for (;;) {
+      if (signal?.aborted) throw abortError();
+      const over = video.ended || failure !== null;
+      if (waiting.length && (background || holding || over)) {
+        yield waiting.shift();
+        if (holding && waiting.length <= resumeAt && !over) play();
+      } else if (failure) throw failure;
+      else if (over) return;
+      else await new Promise((resolve) => (wake = resolve));
+    }
+  } finally {
+    clearTimeout(timer);
+    video.cancelVideoFrameCallback(request);
+    video.removeEventListener('ended', onEnded);
+    video.removeEventListener('error', onError);
+    signal?.removeEventListener('abort', onAbort);
+    video.pause();
+    for (const { image } of waiting) image.close();
+  }
 }

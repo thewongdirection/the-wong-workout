@@ -3,7 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { QUALITY } from '../public/js/pose.js';
+import { QUALITY } from '../public/js/models.js';
 
 const PUBLIC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const read = (file) => readFile(path.join(PUBLIC, file), 'utf8');

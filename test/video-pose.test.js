@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { PoseTracker, shareLoad } from '../public/js/pose.js';
+import { createWorkerDetector } from '../public/js/worker-detector.js';
 import { fitWithin, onEachFrame, readDuration, seek, waitForEvent } from '../public/js/video.js';
 
 /** Enough of HTMLVideoElement for seeking: answers each seek with 'seeked' a moment later. */
@@ -95,8 +96,18 @@ class PlayingVideo extends FakeVideo {
   }
 }
 
-const createCanvas = () => ({ getContext: () => ({ drawImage() {} }) });
-const track = (video, options, landmarker = fakeLandmarker()) => new PoseTracker(landmarker).track(video, { createCanvas, ...options });
+/** Copies of frames, counting how many are still open. */
+function fakeCopier() {
+  const copier = { open: 0, mostOpen: 0 };
+  copier.copyFrame = () => {
+    copier.mostOpen = Math.max(copier.mostOpen, ++copier.open);
+    return { close: () => copier.open-- };
+  };
+  return copier;
+}
+
+const track = (video, { background = true, detector = fakeDetector(), copier = fakeCopier(), ...options }) =>
+  new PoseTracker({ detector, background }).track(video, { copyFrame: copier.copyFrame, ...options });
 
 /** Run `promise` to its end under mocked timers; resolves to its value or its error message. */
 async function runClock(t, promise) {
@@ -109,14 +120,17 @@ async function runClock(t, promise) {
   return result;
 }
 
-function fakeLandmarker() {
+/** slowMs: how long each pose takes to find. */
+function fakeDetector({ slowMs = 0 } = {}) {
   const log = [];
   return {
     log,
-    setOptions: async (options) => log.push(['setOptions', options]),
-    detectForVideo: (video, timestampMs) => {
-      log.push(['detect', timestampMs, video]);
-      return { landmarks: [[{ x: 0.5, y: 0.5, z: 0, visibility: 0.9 }]] };
+    restart: async () => void log.push(['restart']),
+    detect: async (image, timeMs) => {
+      if (slowMs) await new Promise((r) => setTimeout(r, slowMs));
+      log.push(['detect', timeMs]);
+      image.close();
+      return [{ x: 0.5, y: 0.5, z: 0, visibility: 0.9 }];
     },
   };
 }
@@ -169,71 +183,93 @@ describe('fitting a video into a size', () => {
   });
 });
 
-describe('PoseTracker.track by playing the clip', () => {
-  it('goes through every frame once without seeking, in small copies', async () => {
-    const video = new PlayingVideo({ duration: 2 });
-    const landmarker = fakeLandmarker();
-    const frames = await track(video, { fps: 30 }, landmarker);
-    assert.equal(frames.length, 60);
-    assert.deepEqual(video.seeks, []);
-    assert.ok(frames.every((f, i) => Math.abs(f.t - i / 30) < 1e-9));
-    assert.ok(video.plays >= 5); // paused between batches
-    const { width, height } = landmarker.log.at(-1)[2];
-    assert.deepEqual([width, height], [960, 540]);
-  });
+for (const background of [true, false]) {
+  describe(`PoseTracker.track by playing the clip, ${background ? 'tracking in the background' : 'tracking on the page'}`, () => {
+    const go = (video, options) => track(video, { background, ...options });
 
-  it('skips frames when fewer are wanted than the clip has', async () => {
-    assert.equal((await track(new PlayingVideo({ duration: 2 }), { fps: 15 })).length, 30);
-    assert.equal((await track(new PlayingVideo({ duration: 2, frameRate: 60 }), { fps: 30 })).length, 60);
-    assert.equal((await track(new PlayingVideo({ duration: 2, frameRate: 24 }), { fps: 30 })).length, 48);
-  });
+    it('goes through every frame once, without seeking, and lets go of each copy', async () => {
+      const video = new PlayingVideo({ duration: 2 });
+      const copier = fakeCopier();
+      const frames = await go(video, { fps: 30, copier });
+      assert.equal(frames.length, 60);
+      assert.deepEqual(video.seeks, []);
+      assert.ok(frames.every((f, i) => Math.abs(f.t - i / 30) < 1e-9 && f.landmarks.length === 1));
+      assert.equal(copier.open, 0);
+    });
 
-  it('carries on by seeking when playback stalls part-way', async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    const video = new PlayingVideo({ duration: 2, stallsAt: 1 });
-    const { value: frames, error } = await runClock(t, track(video, { fps: 10 }));
-    assert.equal(error, undefined);
-    assert.equal(video.loads, 1); // the stuck element is reset first
-    assert.ok(frames.at(-1).t > 1.8);
-    assert.ok(frames.every((f, i) => i === 0 || f.t > frames[i - 1].t));
-  });
+    it('never holds many copies when tracking is slower than playback', async () => {
+      const video = new PlayingVideo({ duration: 2 });
+      const copier = fakeCopier();
+      const frames = await go(video, { fps: 30, copier, detector: fakeDetector({ slowMs: 2 }) });
+      assert.equal(frames.length, 60); // none were missed while it was paused
+      assert.ok(video.plays > 1 && copier.mostOpen <= 14, `${video.plays} plays, ${copier.mostOpen} copies`);
+    });
 
-  it('grades what it has when playback stalls near the end', async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    const video = new PlayingVideo({ duration: 2, stallsAt: 1.95 });
-    const { value: frames } = await runClock(t, track(video, { fps: 10 }));
-    assert.ok(frames.at(-1).t >= 1.8);
-    assert.deepEqual(video.seeks, []);
-  });
+    it('skips frames when fewer are wanted than the clip has', async () => {
+      assert.equal((await go(new PlayingVideo({ duration: 2 }), { fps: 15 })).length, 30);
+      assert.equal((await go(new PlayingVideo({ duration: 2, frameRate: 60 }), { fps: 30 })).length, 60);
+      assert.equal((await go(new PlayingVideo({ duration: 2, frameRate: 24 }), { fps: 30 })).length, 48);
+    });
 
-  it('waits, rather than failing, while the tab is hidden', async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    globalThis.document = { hidden: true };
-    t.after(() => delete globalThis.document);
-    const video = new PlayingVideo({ duration: 2, stallsAt: 1 });
-    const pending = track(video, { fps: 10 });
-    setTimeout(() => {
-      globalThis.document.hidden = false;
-      video.stallsAt = Infinity;
-      video.play();
-    }, 30_000);
-    const { value: frames } = await runClock(t, pending);
-    assert.equal(video.loads, 0);
-    assert.ok(frames.at(-1).t >= 1.8);
-  });
+    it('carries on by seeking when playback stalls part-way', async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const video = new PlayingVideo({ duration: 2, stallsAt: 1 });
+      const { value: frames, error } = await runClock(t, go(video, { fps: 10 }));
+      assert.equal(error, undefined);
+      assert.equal(video.loads, 1); // the stuck element is reset first
+      assert.ok(frames.at(-1).t > 1.8);
+      assert.ok(frames.every((f, i) => i === 0 || f.t > frames[i - 1].t));
+    });
 
-  it('stops promptly when cancelled', async () => {
-    const controller = new AbortController();
-    const pending = track(new PlayingVideo({ duration: 2, stallsAt: 0.5 }), { fps: 30, signal: controller.signal });
-    setTimeout(() => controller.abort(), 20);
-    await assert.rejects(pending, { name: 'AbortError' });
+    it('grades what it has when playback stalls near the end', async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const video = new PlayingVideo({ duration: 2, stallsAt: 1.95 });
+      const { value: frames } = await runClock(t, go(video, { fps: 10 }));
+      assert.ok(frames.at(-1).t >= 1.8);
+      assert.deepEqual(video.seeks, []);
+    });
+
+    it('waits, rather than failing, while the tab is hidden', async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      globalThis.document = { hidden: true };
+      t.after(() => delete globalThis.document);
+      const video = new PlayingVideo({ duration: 2, stallsAt: 1 });
+      const pending = go(video, { fps: 10 });
+      setTimeout(() => {
+        globalThis.document.hidden = false;
+        video.stallsAt = Infinity;
+        video.play();
+      }, 30_000);
+      const { value: frames } = await runClock(t, pending);
+      assert.equal(video.loads, 0);
+      assert.ok(frames.at(-1).t >= 1.8);
+    });
+
+    it('stops promptly when cancelled, letting go of the copies', async () => {
+      const controller = new AbortController();
+      const copier = fakeCopier();
+      const pending = go(new PlayingVideo({ duration: 2, stallsAt: 0.5 }), { fps: 30, signal: controller.signal, copier, detector: fakeDetector({ slowMs: 5 }) });
+      setTimeout(() => controller.abort(), 20);
+      await assert.rejects(pending, { name: 'AbortError' });
+      assert.equal(copier.open, 0);
+    });
   });
+}
+
+it('plays on while poses are found in the background', async () => {
+  const video = new PlayingVideo({ duration: 2 });
+  await track(video, { fps: 5, detector: fakeDetector({ slowMs: 1 }) });
+  assert.equal(video.plays, 1); // ten frames wanted: never enough waiting to pause
+});
+
+it('says so when the detector breaks', async () => {
+  const detector = { ...fakeDetector(), detect: async () => { throw new Error('context lost'); } };
+  await assert.rejects(track(new PlayingVideo({ duration: 1 }), { fps: 10, detector }), /Tracking stopped unexpectedly/);
 });
 
 describe('PoseTracker.track by seeking, where frames can’t be followed in playback', () => {
   it('tracks a video whose duration is only known after scanning', async () => {
-    const tracker = new PoseTracker(fakeLandmarker());
-    const frames = await tracker.track(new FakeVideo({ duration: 0.5, reportedDuration: Infinity }), { fps: 10, createCanvas });
+    const frames = await track(new FakeVideo({ duration: 0.5, reportedDuration: Infinity }), { fps: 10 });
     assert.equal(frames.length, 5);
     assert.ok(frames.every((f) => f.landmarks?.length === 1));
   });
@@ -251,22 +287,67 @@ describe('PoseTracker.track by seeking, where frames can’t be followed in play
   });
 
   it('stops promptly when cancelled during a seek that never finishes', async () => {
-    const tracker = new PoseTracker(fakeLandmarker());
     const controller = new AbortController();
-    const pending = tracker.track(new FakeVideo({ duration: 2, answersSeeks: false }), { fps: 10, createCanvas, signal: controller.signal });
+    const pending = track(new FakeVideo({ duration: 2, answersSeeks: false }), { fps: 10, signal: controller.signal });
     setTimeout(() => controller.abort(), 10);
     await assert.rejects(pending, { name: 'AbortError' });
   });
 
-  it('resets the landmarker before each video and keeps timestamps increasing', async () => {
-    const landmarker = fakeLandmarker();
-    const tracker = new PoseTracker(landmarker);
-    await tracker.track(new FakeVideo({ duration: 0.3 }), { fps: 10, createCanvas });
-    await tracker.track(new FakeVideo({ duration: 0.3 }), { fps: 10, createCanvas });
-    const kinds = landmarker.log.map(([kind]) => kind);
-    assert.deepEqual(kinds, ['setOptions', 'detect', 'detect', 'detect', 'setOptions', 'detect', 'detect', 'detect']);
-    const stamps = landmarker.log.filter(([kind]) => kind === 'detect').map(([, ms]) => ms);
+  it('restarts the detector before each video and keeps its clock increasing', async () => {
+    const detector = fakeDetector();
+    const tracker = new PoseTracker({ detector, background: true });
+    const { copyFrame } = fakeCopier();
+    await tracker.track(new FakeVideo({ duration: 0.3 }), { fps: 10, copyFrame });
+    await tracker.track(new FakeVideo({ duration: 0.3 }), { fps: 10, copyFrame });
+    assert.deepEqual(detector.log.map(([kind]) => kind), ['restart', 'detect', 'detect', 'detect', 'restart', 'detect', 'detect', 'detect']);
+    const stamps = detector.log.filter(([kind]) => kind === 'detect').map(([, ms]) => ms);
     assert.ok(stamps.every((ms, i) => i === 0 || ms > stamps[i - 1]));
+  });
+});
+
+describe('a detector in a worker', () => {
+  /** A worker whose replies the test writes. */
+  const fakeWorker = (answer) => {
+    const worker = { sent: [], terminated: false, terminate: () => (worker.terminated = true) };
+    worker.reply = (data) => worker.onmessage({ data });
+    worker.postMessage = (request, transfer) => {
+      worker.sent.push({ ...request, transfer });
+      setImmediate(() => answer(worker, request));
+    };
+    return worker;
+  };
+  const obliging = (worker, { id, method }) => {
+    if (method === 'create') worker.reply({ progress: [3, 9] });
+    worker.reply({ id, result: method === 'detect' ? [{ x: 1 }] : undefined });
+  };
+
+  it('passes on progress, requests and answers, and hands images over without copying', async () => {
+    const worker = fakeWorker(obliging);
+    const progress = [];
+    const detector = await createWorkerDetector({ name: 'm' }, { start: () => worker, onProgress: (...p) => progress.push(p) });
+    assert.deepEqual(progress, [[3, 9]]);
+    await detector.restart();
+    const image = {};
+    assert.deepEqual(await detector.detect(image, 40), [{ x: 1 }]);
+    assert.deepEqual(worker.sent.map((s) => s.method), ['create', 'restart', 'detect']);
+    assert.equal(worker.sent.at(-1).transfer[0], image);
+  });
+
+  it('rejects, and stops the worker, when it cannot start', async () => {
+    const refusing = fakeWorker((worker, { id }) => worker.reply({ id, error: 'no WebGL' }));
+    await assert.rejects(createWorkerDetector({}, { start: () => refusing }), /no WebGL/);
+    const broken = fakeWorker((worker) => worker.onerror({ message: 'blocked' }));
+    await assert.rejects(createWorkerDetector({}, { start: () => broken }), /blocked/);
+    assert.ok(refusing.terminated && broken.terminated);
+  });
+
+  it('fails every request, waiting or new, once the worker crashes', async () => {
+    const worker = fakeWorker((w, request) => request.method === 'create' && obliging(w, request));
+    const detector = await createWorkerDetector({}, { start: () => worker });
+    const waiting = detector.detect({}, 1);
+    worker.onerror({ message: 'out of memory' });
+    await assert.rejects(waiting, /out of memory/);
+    await assert.rejects(detector.detect({}, 2), /out of memory/);
   });
 });
 
