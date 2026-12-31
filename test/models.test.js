@@ -7,8 +7,8 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { MAX_ASSET_BYTES, MAX_PART_BYTES, MODELS, modelParts } from '../public/js/models.js';
-import { QUALITY, concatBytes, fetchModel, fetchWithProgress, modelUrls } from '../public/js/pose.js';
+import { MAX_ASSET_BYTES, MAX_PART_BYTES, MODELS, modelParts, QUALITY } from '../public/js/models.js';
+import { concatBytes, fetchModel, fetchWithProgress, modelUrls } from '../public/js/model-download.js';
 import { FONTS_DIR, oversizedFiles, RUNTIME_DIR, splitModel, staleModelFiles } from '../scripts/vendor.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -76,21 +76,21 @@ describe('model manifest', () => {
   });
 });
 
-describe('vendor script and pose.js agree', () => {
+describe('vendor script and page agree', () => {
   // These files are cached for a year, so an old name must never serve a new version.
   it('the app uses the runtime and font folders of the installed versions', async () => {
-    const pose = await readFile(path.join(PUBLIC, 'js', 'pose.js'), 'utf8');
-    assert.ok(pose.includes(`'../vendor/${RUNTIME_DIR}/vision_bundle.mjs'`) && pose.includes(`new URL('${RUNTIME_DIR}', VENDOR)`));
+    const detector = await readFile(path.join(PUBLIC, 'js', 'detector.js'), 'utf8');
+    assert.ok(detector.includes(`'../vendor/${RUNTIME_DIR}/vision_bundle.mjs'`) && detector.includes(`new URL('../vendor/${RUNTIME_DIR}', import.meta.url)`));
     const css = await readFile(path.join(PUBLIC, 'styles.css'), 'utf8');
     const fonts = [...css.matchAll(/url\(vendor\/([^/]+)\//g)].map((m) => m[1]);
     assert.ok(fonts.length > 0 && fonts.every((dir) => dir === FONTS_DIR), fonts.join());
   });
 
-  it('pose.js offers exactly the models the manifest describes', () => {
+  it('the tracking choices offer exactly the models the manifest describes', () => {
     assert.deepEqual(new Set(Object.values(QUALITY).map((q) => q.model)), new Set(Object.values(MODELS)));
   });
 
-  it('pose.js requests each model as the manifest\'s files, in order, under vendor/models/', () => {
+  it('the page requests each model as the manifest\'s files, in order, under vendor/models/', () => {
     for (const model of Object.values(MODELS)) {
       const urls = modelUrls(model, new URL('https://x.test/vendor/'));
       assert.deepEqual(urls, modelParts(model).map(({ file }) => `https://x.test/vendor/models/${file}`));
@@ -98,7 +98,7 @@ describe('vendor script and pose.js agree', () => {
   });
 
   it('neither file hard-codes model file names', async () => {
-    for (const file of ['public/js/pose.js', 'scripts/vendor.mjs']) {
+    for (const file of ['public/js/model-download.js', 'public/js/detector.js', 'scripts/vendor.mjs']) {
       const source = await readFile(path.join(ROOT, file), 'utf8');
       assert.doesNotMatch(source, /pose_landmarker|\.task['`]/, file);
     }

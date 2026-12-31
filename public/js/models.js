@@ -1,6 +1,6 @@
 // The pose models: the single description used both by scripts/vendor.mjs (which
-// downloads, verifies and writes them into public/vendor/models/) and by pose.js
-// (which downloads them in the browser), so the two cannot disagree on file names.
+// downloads, verifies and writes them into public/vendor/models/) and by
+// model-download.js (which downloads them in the browser), so the two cannot disagree on file names.
 //
 // Some hosts cap the size of one static file (Cloudflare: 25 MiB), so a model
 // larger than MAX_PART_BYTES is stored as numbered parts that the browser joins.
@@ -25,6 +25,12 @@ export const MODELS = Object.freeze({
     sha256: '64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b',
     bytes: 30664242,
   }),
+});
+
+/** The tracking choices: which model, and how many frames a second it sees. */
+export const QUALITY = Object.freeze({
+  best: { model: MODELS.heavy, fps: 30 },
+  fast: { model: MODELS.full, fps: 15 },
 });
 
 /**

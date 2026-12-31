@@ -28,7 +28,10 @@ video ──► MediaPipe Pose (in browser) ──► 33 landmarks / frame
 | `public/js/analyze.js` | Pure analysis: side and facing detection, smoothing, rep detection (hysteresis), tempo, distance scaling, per-rep grading. A check that can't be seen in the video (e.g. the chin on a pull-up filmed from behind with the head hidden) is reported as "not measured" and costs no points. |
 | `public/js/holds.js` | Timed holds: when the hold started and broke, form quality as a share of held time, and fatigue drift. |
 | `public/js/coach-contract.js` | Shared by browser and server: the payload sent to Claude, strict validation, the prompt, and validation of Claude's reply. |
-| `public/js/pose.js` | MediaPipe Pose Landmarker wrapper (GPU with CPU fallback); model download with progress and a SHA-256 check. |
+| `public/js/pose.js` | Tracks a clip: shares and starts the detector, reads frames and collects the pose in each. |
+| `public/js/detector.js` | MediaPipe Pose Landmarker wrapper (GPU with CPU fallback). |
+| `public/js/pose-worker.js`, `worker-detector.js` | Run the detector in a background worker, so the clip plays on while it is tracked. If a browser can't, the detector runs on the page. |
+| `public/js/model-download.js` | Model download with progress and a SHA-256 check. |
 | `public/js/models.js` | The pose models (source URL, SHA-256, size) and the part files each is stored as. A model over 20 MiB is split into parts so no file exceeds Cloudflare's 25 MiB static-file limit; `pose.js` downloads and joins them. |
 | `public/js/frames.js` | Reads a clip's frames for tracking by playing it through once, in small copies; falls back to seeking. |
 | `public/js/video.js` | `<video>` helpers: loading, reading the duration (including WebM files that report none), cancellable seeking with a timeout. |
