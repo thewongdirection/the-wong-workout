@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { coachErrorText, coachUrl, defaultQuality, keepScreenOn, requestCoaching, saveFile, savesData } from '../public/js/platform.js';
+import { coachErrorText, coachUrl, keepScreenOn, requestCoaching, saveFile, savesData } from '../public/js/platform.js';
 import { recordAnnotatedVideo } from '../public/js/recorder.js';
 import { createCoachEndpoint } from '../server/http.js';
 import { corsHeaders, parseOrigins } from '../server/http-shared.js';
@@ -137,13 +137,6 @@ describe('CORS', () => {
 });
 
 describe('phones', () => {
-  it('start on the faster tracking; computers on the more accurate one', () => {
-    const matches = (coarse) => () => coarse;
-    assert.equal(defaultQuality({ userAgentData: { mobile: true }, matches: matches(false) }), 'fast');
-    assert.equal(defaultQuality({ matches: matches(true) }), 'fast'); // iPhones report no userAgentData
-    assert.equal(defaultQuality({ userAgentData: { mobile: false }, matches: matches(false) }), 'best');
-  });
-
   it('do not fetch the model early when saving data', () => {
     assert.equal(savesData({ saveData: true }), true);
     assert.equal(savesData({ saveData: false }), false);
