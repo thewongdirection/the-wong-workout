@@ -2,6 +2,7 @@
 // Pure: results.js puts it on the page.
 
 import { hasWork } from './coach-contract.js';
+import { notJudgedText } from './exercises.js';
 import { formatClock, formatDuration } from './units.js';
 
 /** Scores from here up are shown as good, below as needing work. */
@@ -20,6 +21,7 @@ const fmt = (v, unit, digits = 0) => (Number.isFinite(v) ? `${v.toFixed(digits)}
  * @property {string|null} statsHint how to get the stats that are missing
  * @property {{label: string, tally: string, pct: number|null, weak: boolean, note: string|null}[]} checks pct null = not measured
  * @property {string|null} trend how form changed over a hold
+ * @property {string|null} notJudged what the camera can't tell about this exercise
  * @property {{name: string, detail: string, startT: number, score: number|null, tags: {text: string, kind: ''|'ok'|'na'}[]}[]} parts
  *   the reps, or the holds and the breaks between them, in order
  * @property {object} raw the numbers behind it all
@@ -36,6 +38,7 @@ export function describeResults(analysis, exercise, heightCm) {
     hasWork: hasWork(summary),
     score: summary.score,
     warnings,
+    notJudged: exercise.notJudged && notJudgedText(exercise),
     ...(hold ? describeHold(analysis) : describeReps(analysis, exercise, heightCm)),
     raw: { summary, ...(hold ? { holds: analysis.holds } : { reps: analysis.reps }), side, coverage },
   };

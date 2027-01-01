@@ -19,6 +19,7 @@ export function renderReport(report, partsTitle, onPlayFrom) {
   $('again').className = report.hasWork ? 'ghost' : 'cta';
   $('checks').replaceChildren(...report.checks.map(checkRow));
   $('trend').textContent = report.trend ?? '';
+  $('not-judged').textContent = report.notJudged ?? '';
   $('parts-title').textContent = partsTitle;
   $('parts').replaceChildren(...report.parts.map((part) => el('li', {}, partButton(part, onPlayFrom))));
   $('raw').textContent = JSON.stringify(report.raw, null, 2);

@@ -212,7 +212,7 @@ input::-webkit-search-cancel-button{filter:grayscale(1)}
 .check.unmeasured .meter{background:repeating-linear-gradient(135deg,var(--surface) 0 6px,var(--line) 6px 12px)}
 .check p{font-size:.875rem;color:var(--muted)}
 .trend{font-size:.9375rem}
-.trend:empty,#stats-hint:empty{display:none}
+.trend:empty,#stats-hint:empty,#not-judged:empty{display:none}
 
 .coach{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);padding:var(--space-m);display:grid;gap:var(--space-s)}
 .coach-head{display:flex;justify-content:space-between;align-items:center;gap:var(--space-s);flex-wrap:wrap}

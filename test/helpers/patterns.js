@@ -8,6 +8,8 @@ const go = (from, deg, len) => {
   const a = (deg * Math.PI) / 180;
   return { x: from.x + len * Math.sin(a), y: from.y - len * Math.cos(a) };
 };
+/** Direction from→to, clockwise from straight up. */
+const lineAngle = (from, to) => (Math.atan2(to.x - from.x, from.y - to.y) * 180) / Math.PI;
 const between = (a, b, f) => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f });
 const shift = (points, dx, dy) => Object.fromEntries(Object.entries(points).map(([k, p]) => [k, { x: p.x + dx, y: p.y + dy }]));
 const named = (side, points) => Object.fromEntries(Object.entries(points).map(([k, p]) => [side + k[0].toUpperCase() + k.slice(1), p]));
@@ -69,6 +71,43 @@ const frontArms = (elevation, lag = 0) => {
   };
   return { L: side(elevation + lag / 2), R: mirrored(side(elevation - lag / 2)) };
 };
+
+/** Three reps in one place, each starting with a hold at rest: how many reps were finished before frame i. */
+function repsBefore(curve, rest) {
+  let done = 0;
+  return curve.map(({ angle }, i) => {
+    if (i > 0 && angle === rest && curve[i - 1].angle !== rest) done++;
+    return done;
+  });
+}
+
+/** Walking lunges with the legs taking turns: the back leg steps back from the front one and folds under the hip. */
+function walkingLungeFrames(curve, { rest, lean = 8, turn }) {
+  const done = repsBefore(curve, rest);
+  return curve.map(({ t, angle }, i) => {
+    const k = (angle - rest) / (turn - rest);
+    const { shoulder, ...front } = stand({ knee: angle, lean, shin: 0 });
+    const { hip } = front;
+    const ankle = between(front.ankle, { x: 0.1, y: 0.89 }, k);
+    const reach = Math.min(0.399, Math.hypot(ankle.x - hip.x, ankle.y - hip.y));
+    const back = { hip, knee: go(between(hip, ankle, 0.5), lineAngle(hip, ankle) - 90, Math.sqrt(0.04 - (reach / 2) ** 2)), ankle, toe: { x: ankle.x + 0.06, y: 0.95 } };
+    const [L, R] = done[i] % 2 ? [back, front] : [front, back];
+    return { t, landmarks: frontView({ L: { ...L, shoulder }, R }) };
+  });
+}
+
+/** Burpees that travel: feet planted while the torso is near upright, a jump forward while standing. */
+function burpeeBroadJumpFrames(curve, { rest, jump = 0.25, stagger = 0 }) {
+  let x = 0.1;
+  return curve.map(({ t, angle }, i) => {
+    const standing = angle === rest;
+    if (standing && i > 0) x += (jump / 0.5) * (t - curve[i - 1].t); // held for half a second
+    const hip = { x, y: 0.7 };
+    const ankle = go(hip, 180 + Math.max(0, angle - 60) * 3.4, 0.2);
+    const near = { shoulder: go(hip, angle, 0.14), hip, knee: between(hip, ankle, 0.5), ankle, toe: { x: ankle.x + 0.03, y: ankle.y + 0.015 } };
+    return { t, landmarks: frontView({ L: near, R: { ankle: { x: ankle.x - (standing ? stagger : 0), y: ankle.y } } }) };
+  });
+}
 
 const armOnly = (lift) => ({ elbow, upper = 180, drift = 0, k, ...body }) =>
   sideView(withArm({ ...stand({ knee: 175 }), ...body }, { upper: upper + lift * drift * k, elbow }));
@@ -294,6 +333,20 @@ export const REP_SETS = {
     pose: (knee, { jump = 0.08, k }) => sideView(shift(stand({ knee }), 0, k < 0.02 ? -jump : 0)),
     faults: { depth: { turn: 111 }, full_extension: { rest: 152 }, leaves_floor: { jump: 0 } },
   },
+  wallBall: {
+    exercise: 'wallball', rest: 172, turn: 60,
+    pose: (knee, { lean = 25, slump = 0, reach = 165, k }) =>
+      sideView(withArm(stand({ knee, lean: slump + (lean - slump) * k, shin: (180 - knee) * 0.2 }), { upper: k < 0.02 ? 20 : 150, elbow: k < 0.02 ? reach : 50 })),
+    faults: { depth: { turn: 80 }, lockout: { rest: 152 }, hips_open: { slump: 35, lean: 35 }, chest_up: { lean: 60 }, throw_reach: { reach: 130 } },
+  },
+  walkingLunge: {
+    exercise: 'sandbaglunge', rest: 172, turn: 92, frames: walkingLungeFrames,
+    faults: { back_knee_down: { turn: 110 }, stand_tall: { rest: 150 }, torso_upright: { lean: 45 } },
+  },
+  burpeeBroadJump: {
+    exercise: 'burpeebroadjump', rest: 15, turn: 88, frames: burpeeBroadJumpFrames,
+    faults: { chest_down: { turn: 77 }, jump_forward: { jump: 0.05 }, feet_level: { stagger: 0.15 } },
+  },
   burpee: {
     exercise: 'burpee', rest: 4, turn: 86,
     pose: (lean, { legsBack = 1 }) => {
@@ -325,8 +378,14 @@ export function repFrames(exercise, fault = {}) {
   const seconds = set.seconds ?? 1.5;
   const lowering = fast ? 0.3 : seconds;
   const [first, second] = exercise.concentricFirst ? [seconds, lowering] : [lowering, seconds];
-  const curve = S.repCurve({ top: rest, bottom: turn, first, second });
-  if (set.frames) return set.frames(curve, options);
+  return posed(set, S.repCurve({ top: rest, bottom: turn, first, second }), { rest, turn, ...options });
+}
+
+/** An exercise's clean movement along any angle curve. */
+export const framesOn = ({ pattern }, curve) => posed(REP_SETS[pattern], curve, REP_SETS[pattern]);
+
+function posed(set, curve, { rest, turn, ...options }) {
+  if (set.frames) return set.frames(curve, { rest, turn, ...options });
   return curve.map(({ t, angle }) => ({ t, landmarks: set.pose(angle, { ...options, k: (angle - rest) / (turn - rest) }) }));
 }
 

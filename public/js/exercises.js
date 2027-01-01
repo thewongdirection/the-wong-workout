@@ -26,12 +26,15 @@ export function sideIndices(side) {
 
 const LYING_TIP = 'Lying positions are harder to track: use good light and a plain mat.';
 
+/** What the camera can't tell about an exercise, said where it is filmed and where it is graded. */
+export const notJudgedText = ({ notJudged }) => `Not judged: ${notJudged}.`;
+
 /**
  * Combine a catalogue entry with its pattern. Throws on an unknown pattern or option,
  * so a typo in the catalogue fails at once instead of being ignored.
  */
 export function buildExercise(entry, area, group) {
-  const { pattern: patternId, options = {}, maturity = 'beta', aliases = [], equipment = null, phases = ['up', 'down'], lying = false, alternating = false } = entry;
+  const { pattern: patternId, options = {}, maturity = 'beta', aliases = [], equipment = null, phases = ['up', 'down'], lying = false, alternating = false, notJudged = null } = entry;
   const mode = Object.hasOwn(HOLD_PATTERNS, patternId) ? 'hold' : 'reps';
   const patterns = mode === 'hold' ? HOLD_PATTERNS : REP_PATTERNS;
   if (!Object.hasOwn(patterns, patternId)) throw new Error(`${entry.id}: unknown pattern ${patternId}`);
@@ -49,7 +52,8 @@ export function buildExercise(entry, area, group) {
     area: area.id,
     group: group.id,
     bilateral: definition.view === 'front',
-    setup: lying ? `${entry.setup} ${LYING_TIP}` : entry.setup,
+    setup: [entry.setup, lying && LYING_TIP, notJudged && notJudgedText({ notJudged })].filter(Boolean).join(' '),
+    notJudged,
     aliases,
     equipment,
     phases: Object.freeze(phases),

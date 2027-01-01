@@ -28,7 +28,7 @@ describe('muscle data', () => {
 
   it('names at least one main muscle each, only muscles the map can draw, and none twice', () => {
     for (const [id, { source, main, also }] of Object.entries(EXERCISE_MUSCLES)) {
-      assert.match(source, /^[a-z0-9-]+$/, id);
+      for (const s of [source].flat()) assert.match(s, /^[a-z0-9-]+$/, id);
       assert.ok(main.length > 0, id);
       for (const muscle of [...main, ...also]) assert.ok(drawn.has(muscle), `${id}: ${muscle}`);
       assert.equal(new Set([...main, ...also]).size, main.length + also.length, id);

@@ -5,7 +5,7 @@ import { getExercise } from '../public/js/exercises.js';
 import { OVERLAY_COLORS, drawOverlay, holdHud, labelZoom } from '../public/js/overlay.js';
 import { describeResults, driftText } from '../public/js/report.js';
 import { formatClock, formatDuration } from '../public/js/units.js';
-import { holdFrames } from './helpers/patterns.js';
+import { holdFrames, repFrames } from './helpers/patterns.js';
 import { SIZE, repCurve, squatFrames } from './helpers/synthetic.js';
 
 const plank = getExercise('plank');
@@ -86,6 +86,12 @@ describe('rep report', () => {
     assert.deepEqual(r.parts.map((p) => p.name), ['Rep 1', 'Rep 2', 'Rep 3']);
     assert.match(r.parts[0].detail, /^\d\.\ds up · \d\.\ds down · knee \d+°–\d+°$/);
     assert.equal(r.trend, null);
+  });
+
+  it('says what the camera cannot judge, for the exercises that have such a thing', () => {
+    const ball = getExercise('wallball');
+    assert.equal(report(ball, repFrames(ball), null).notJudged, 'Not judged: whether the ball hits the target, or whether you throw with both hands.');
+    assert.equal(r.notJudged, null);
   });
 
   it('names the two halves of a rep after what the exercise does', () => {

@@ -1,5 +1,5 @@
 // What every movement pattern builds on. Patterns for exercises graded rep by rep are
-// in lower.js, upper.js, core.js and conditioning.js; timed holds are in holds.js.
+// in lower.js, upper.js, core.js, conditioning.js and hyrox.js; timed holds are in holds.js.
 // An exercise in catalogue.js names a pattern and, where it differs, overrides some
 // of its options.
 //
@@ -18,6 +18,9 @@
 //   followThrough  optional: metrics that happen just after the counted part of a
 //                  rep (jumping, pressing overhead), taken from its turning point
 //                  to the next rep's
+//   followPastDip  optional: after the last rep, keep following through a dip that isn't
+//                  deep enough to be another rep
+//   quick          optional: short extremes matter, so at low frame rates smooth less
 //   checks         the strict standards; weights sum to 100
 //
 // Both `count` thresholds sit well short of the matching standard, so short reps
