@@ -8,7 +8,7 @@ import { EXERCISES, buildExercise, getExercise } from '../public/js/exercises.js
 import { MENU, listExercises, searchExercises } from '../public/js/menu.js';
 import { HOLD_PATTERNS, REP_PATTERNS } from '../public/js/patterns/index.js';
 import { MAX_BODY_BYTES } from '../server/http-shared.js';
-import { HOLD_SETS, REP_SETS, holdFrames, repFrames } from './helpers/patterns.js';
+import { HOLD_SETS, REP_SETS, framesOn, holdFrames, repFrames } from './helpers/patterns.js';
 import * as S from './helpers/synthetic.js';
 
 const all = Object.values(EXERCISES);
@@ -101,6 +101,12 @@ describe('searchExercises', () => {
     assert.ok(ids('ridge').includes('glutebridge'));
   });
 
+  it('finds the Hyrox stations together, and a plain lunge before them', () => {
+    assert.deepEqual(ids('Hyrox'), ['wallball', 'sandbaglunge', 'burpeebroadjump']);
+    assert.equal(ids('wall balls')[0], 'wallball');
+    assert.equal(ids('burpee')[0], 'burpee');
+  });
+
   it('puts names before other names, unless the other name is exactly what was typed', () => {
     const found = ids('press');
     assert.ok(found.indexOf('pushpress') < found.indexOf('pushup')); // "press-up"
@@ -176,6 +182,82 @@ describe('rep exercises that start flexed', () => {
   it('counts the first press off the shoulders', () => {
     const a = analyze(press, repFrames(press));
     near(a.reps[0].startT, 0.5, 0.15, 'first rep start');
+  });
+});
+
+describe('Hyrox stations', () => {
+  const FAR_LEG = [26, 28, 32]; // the right knee, ankle and toe: all sets are seen from the left
+  const hide = (frames, joints, when = () => true) => {
+    for (const f of frames) if (when(f)) for (const j of joints) f.landmarks[j].visibility = 0.1;
+    return frames;
+  };
+  const gradedReps = (exercise, frames) => {
+    const a = analyze(exercise, frames);
+    return [a.summary.repCount, ...new Set(a.reps.flatMap((r) => ['fail', 'unmeasured'].flatMap((s) => idsWith(s, r.checks).map((id) => `${s}: ${id}`))))];
+  };
+  const [ball, lunge, jump] = ['wallball', 'sandbaglunge', 'burpeebroadjump'].map(getExercise);
+
+  it('says what it cannot judge where you film and nowhere else', () => {
+    for (const e of all) assert.equal(e.setup.includes('Not judged: '), Boolean(e.notJudged), e.id);
+    assert.match(ball.setup, /Not judged: whether the ball hits the target/);
+    assert.ok([ball, lunge, jump].every((e) => e.notJudged));
+  });
+
+  it('wall ball: holding the arms straight down is not a throw', () => {
+    const frames = repFrames(ball);
+    for (const { landmarks: lm } of frames) [13, 15].forEach((j, i) => Object.assign(lm[j], { x: lm[11].x, y: lm[11].y + 0.14 * (i + 1) }));
+    assert.deepEqual(gradedReps(ball, frames), [3, 'fail: throw_reach']);
+  });
+
+  it('sandbag lunge: counts the lunges when the far leg is hidden as the legs pass', () => {
+    assert.deepEqual(gradedReps(lunge, hide(repFrames(lunge), FAR_LEG, (f) => f.t % 3.5 < 0.5)), [3]);
+  });
+
+  it('sandbag lunge: a bag over the shoulder leaves only the torso unmeasured', () => {
+    assert.deepEqual(gradedReps(lunge, hide(repFrames(lunge), [11, 12])), [3, 'unmeasured: torso_upright']);
+  });
+
+  it('sandbag lunge: finds no reps, rather than wrong ones, when the far leg is never seen', () => {
+    assert.deepEqual(gradedReps(lunge, hide(repFrames(lunge), FAR_LEG)), [0]);
+  });
+
+  it('sees a brief turn or touch of the floor with half the frames, as "Faster" tracking reads them', () => {
+    for (const e of [ball, lunge, jump]) {
+      const { rest, turn } = REP_SETS[e.pattern];
+      const curve = S.angleCurve([0, 1, 2].flatMap(() => [[0.5, rest, rest], [1, rest, turn], [0.2, turn, turn], [1, turn, rest]]).concat([[0.5, rest, rest]]), S.FPS / 2);
+      assert.deepEqual(gradedReps(e, framesOn(e, curve)), [3], e.id);
+    }
+  });
+
+  it('sandbag lunge: a straight leg reaching for the next step does not hide a crouch', () => {
+    const frames = repFrames(lunge, { rest: 130 }); // never stands up; reps are still seen by the reaching leg
+    for (const { landmarks: lm } of frames) {
+      if (lm[25].y > 0.9 || lm[26].y > 0.9 || Math.abs(lm[27].x - lm[28].x) > 0.1) continue;
+      const hip = lm[24];
+      Object.assign(lm[26], { x: hip.x + 0.14, y: hip.y + 0.14 });
+      Object.assign(lm[28], { x: hip.x + 0.29, y: hip.y + 0.27 });
+    }
+    assert.deepEqual(gradedReps(lunge, frames), [3, 'fail: stand_tall']);
+  });
+
+  it('burpee broad jump: follows the last jump through the dip before it', () => {
+    const last = S.angleCurve([[0.5, 15, 15], [1, 15, 88], [1, 88, 25], [0.3, 25, 58], [0.3, 58, 15], [0.5, 15, 15]]);
+    assert.deepEqual(gradedReps(jump, framesOn(jump, last)), [1]);
+  });
+
+  it('burpee broad jump: a deep landing that rises again is not another rep', () => {
+    const landing = S.angleCurve([[0.5, 15, 15], [1.5, 15, 88], [1.5, 88, 15], [0.5, 15, 15], [0.5, 15, 65], [0.5, 65, 15], [0.5, 15, 15]]);
+    assert.deepEqual(gradedReps(jump, framesOn(jump, landing)), [1]);
+  });
+
+  it('burpee broad jump: stepping the feet back to the floor one by one is allowed', () => {
+    const frames = repFrames(jump);
+    for (const { landmarks: lm } of frames) if (Math.abs(lm[11].y - lm[23].y) < 0.05) lm[28].x -= 0.15; // torso near level
+    assert.deepEqual(gradedReps(jump, frames), [3]);
+  });
+
+  it('burpee broad jump: an unseen far foot leaves only that check unmeasured', () => {
+    assert.deepEqual(gradedReps(jump, hide(repFrames(jump), FAR_LEG)), [3, 'unmeasured: feet_level']);
   });
 });
 
@@ -322,6 +404,7 @@ describe('coach contract for every exercise', () => {
       assert.ok(prompt.includes(`Exercise: ${e.name}\nMovement: ${e.movement}; filmed from the ${e.view}`));
       assert.equal(prompt.includes('have not been tuned on real footage'), e.maturity === 'beta');
       assert.equal(prompt.includes('one rep is a full left-right cycle'), e.alternating);
+      assert.equal(prompt.includes('Not judged from the video'), Boolean(e.notJudged));
       for (const c of e.checks) assert.ok(prompt.includes(`- ${c.label}: `), c.id);
       assert.doesNotMatch(prompt, /undefined|NaN|null/);
     });

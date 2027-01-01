@@ -9,6 +9,10 @@ import { isVisible } from './measures.js';
 
 /** A rep boundary is where movement starts: within this many degrees of the local extreme. */
 const ONSET_TOLERANCE_DEG = 3;
+/** Frames averaged on each side of every measurement. */
+const SMOOTHING_RADIUS = 2;
+/** What that comes to at 30 frames a second. */
+const QUICK_SMOOTHING_SEC = SMOOTHING_RADIUS / 30;
 /** Body length for distance scaling: this percentile of the per-frame lengths, so a few glitched frames can't skew it. */
 const SCALE_PERCENTILE = 0.9;
 /** Standard body proportions as a fraction of standing height (Drillis & Contini). */
@@ -21,6 +25,12 @@ const MAX_TRAVEL_CM = 300;
 const toPixel = (lm, width, height) => ({ x: lm.x * width, y: lm.y * height, v: lm.visibility ?? 1 });
 
 const visibleEnough = (points) => points.every(isVisible);
+
+/** Frames to smooth over on each side for a quick exercise: the usual number at 30 frames a second, fewer at low rates. */
+function quickRadius(times) {
+  const frameSec = (times.at(-1) - times[0]) / (times.length - 1);
+  return frameSec > 0 ? Math.min(SMOOTHING_RADIUS, Math.max(1, Math.round(QUICK_SMOOTHING_SEC / frameSec))) : SMOOTHING_RADIUS;
+}
 
 /** Pick the body side facing the camera: the one whose key joints are most visible. */
 export function chooseSide(frames, joints) {
@@ -43,15 +53,16 @@ function headPoint(at) {
 
 /**
  * Named pixel points for one frame, or null if the joints this exercise needs
- * aren't visible. A side view gives one body side ({ shoulder, elbow, … }), a front
- * view both ({ L, R }), and then both must be visible. The head is optional: `head` is null when it can't be seen.
+ * aren't visible. A side view gives the body side nearest the camera ({ shoulder,
+ * elbow, … }) with the other one as `far`, which may be hidden; a front view gives
+ * both ({ L, R }), and then both must be visible. The head is optional: `head` is null when it can't be seen.
  */
 export function posePoints(landmarks, exercise, side, width, height) {
   if (!landmarks) return null;
   const at = (i) => (landmarks[i] ? toPixel(landmarks[i], width, height) : null);
   const pick = (s) => Object.fromEntries(Object.entries(sideIndices(s)).map(([j, i]) => [j, at(i)]));
 
-  const p = exercise.bilateral ? { L: pick('left'), R: pick('right') } : pick(side);
+  const p = exercise.bilateral ? { L: pick('left'), R: pick('right') } : { ...pick(side), far: pick(side === 'left' ? 'right' : 'left') };
   const needed = exercise.bilateral ? exercise.joints.flatMap((j) => [p.L[j], p.R[j]]) : exercise.joints.map((j) => p[j]);
   if (!visibleEnough(needed)) return null;
   p.head = headPoint(at);
@@ -130,9 +141,9 @@ function windowStats(series, { start, peak, end }) {
   return { min, max, range: max - min, atPeak: series[peak] };
 }
 
-/** From each rep's turning point to the next rep's (or the end of the extended run after the last rep). */
-function followThroughWindows(series, windows, { extended }) {
-  return windows.map(({ peak, end }, k) => ({ start: peak, peak, end: windows[k + 1]?.peak ?? extendedRunEdge(series, end, 1, extended) }));
+/** From each rep's turning point to the next rep's (after the last rep, until the angle falls below `lowest`). */
+function followThroughWindows(series, windows, lowest) {
+  return windows.map(({ peak, end }, k) => ({ start: peak, peak, end: windows[k + 1]?.peak ?? extendedRunEdge(series, end, 1, lowest) }));
 }
 
 /**
@@ -221,8 +232,9 @@ export function analyzeSession({ frames, width, height, exerciseId, heightCm }) 
   const times = frames.map((f) => f.t);
   const context = { facing: estimateFacing(poses, exercise), heightPerPx: estimateScale(poses, 1, exercise) };
 
+  const radius = exercise.quick ? quickRadius(times) : SMOOTHING_RADIUS;
   const measureAll = (measures) =>
-    Object.fromEntries(Object.entries(measures).map(([k, fn]) => [k, smooth(poses.map((p) => (p ? fn(p, context) : NaN)))]));
+    Object.fromEntries(Object.entries(measures).map(([k, fn]) => [k, smooth(poses.map((p) => (p ? fn(p, context) : NaN)), radius)]));
   const { primary } = measureAll({ primary: exercise.primary });
   const metrics = measureAll(exercise.metrics);
   const cmPerPx = estimateScale(poses, heightCm, exercise);
@@ -253,11 +265,11 @@ export function analyzeSession({ frames, width, height, exerciseId, heightCm }) 
     };
   }
 
-  const trackY = smooth(poses.map((p) => (p ? exercise.trackPoint(p).y : NaN)));
+  const trackY = smooth(poses.map((p) => (p ? exercise.trackPoint(p).y : NaN)), radius);
   const { series, thresholds, toAngles } = countable(exercise, primary);
   const windows = repWindows(series, findReps(series, thresholds), thresholds);
   const followThrough = measureAll(exercise.followThrough ?? {});
-  const followWindows = followThroughWindows(series, windows, thresholds);
+  const followWindows = followThroughWindows(series, windows, exercise.followPastDip ? thresholds.flexed : thresholds.extended);
   const statsOver = (measured, win) => Object.fromEntries(Object.entries(measured).map(([k, s]) => [k, windowStats(s, win)]));
 
   const reps = windows.map((win, i) => {

@@ -206,6 +206,7 @@ export function buildCoachPrompt(payload) {
     `Exercise: ${exercise.name}`,
     `Movement: ${exercise.movement}; filmed from the ${exercise.view}`,
     ...(exercise.alternating ? ['Left and right take turns: one rep is a full left-right cycle, counted and graded on the side nearest the camera only.'] : []),
+    ...(exercise.notJudged ? [`Not judged from the video (say nothing about how it went): ${exercise.notJudged}.`] : []),
     ...(exercise.maturity === 'beta'
       ? ['Confidence: the pass standards for this exercise are estimates that have not been tuned on real footage. Word borderline results as something to look at, not as definite faults.']
       : []),

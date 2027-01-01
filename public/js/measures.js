@@ -1,5 +1,6 @@
 // What can be measured on one tracked body: angles and positions built from named
-// joints. Every measure takes one body side ({ shoulder, elbow, … } in pixels) and
+// joints. Every measure takes one body side ({ shoulder, elbow, … } in pixels; from the
+// side, `far` holds the other one) and
 // returns NaN when a joint it needs isn't visible, so checks built on joints an
 // exercise doesn't strictly need (say, the ankle behind a barbell plate) turn into
 // "not measured" instead of losing the frame.
@@ -24,6 +25,12 @@ export const elbowAngle = measure(['shoulder', 'elbow', 'wrist'], jointAngle);
 export const hipAngle = measure(['shoulder', 'hip', 'knee'], jointAngle);
 export const kneeAngle = measure(['hip', 'knee', 'ankle'], jointAngle);
 export const ankleAngle = measure(['knee', 'ankle', 'toe'], jointAngle);
+
+/** The less open of hip and knee: high only while both are straight at once. */
+export const hipAndKneeOpen = (side) => Math.min(hipAngle(side), kneeAngle(side));
+/** Elbow angle while the hand is above the shoulder; 0 while it is lower. */
+export const overheadReach = measure(['shoulder', 'elbow', 'wrist'], (shoulder, elbow, wrist) =>
+  (wrist.y < shoulder.y ? jointAngle(shoulder, elbow, wrist) : 0));
 
 // ---------- segments against gravity ----------
 /** Torso away from upright, signed: positive toward screen-right. */
@@ -82,6 +89,41 @@ export const footReach = measure(['shoulder', 'ankle', 'hip'], (shoulder, ankle,
   Math.abs(shoulder.x - ankle.x) / (distance(shoulder, hip) || NaN));
 /** Toe height in body heights, from an arbitrary zero: only its change means anything. */
 export const toeHeight = measure(['toe'], (toe, { heightPerPx }) => (heightPerPx ? -toe.y * heightPerPx : NaN));
+/** Toe position along the floor in body heights, from an arbitrary zero: only its change means anything. */
+export const toeAdvance = measure(['toe'], (toe, { heightPerPx }) => (heightPerPx ? toe.x * heightPerPx : NaN));
+/** A measure taken only while the torso leans no more than `deg` from upright. */
+export const whenUpright = (deg) => (fn) => (side, context) => (torsoTilt(side) <= deg ? fn(side, context) : NaN);
+
+// ---------- both legs from the side (`far` is the leg away from the camera) ----------
+/** A knee this open is a straight leg, whatever the other one does. */
+const STRAIGHT_KNEE_DEG = 150;
+/** The larger knee angle of the two legs. The far leg is often hidden as the legs pass; a straight near leg then settles it. */
+const straighterOf = (angle) => (side) => {
+  const near = angle(side);
+  const far = angle(side.far);
+  return Number.isFinite(far) || !(near >= STRAIGHT_KNEE_DEG) ? Math.max(near, far) : near;
+};
+/** Angle of the straighter knee, whichever leg it is on. */
+export const straighterKnee = straighterOf(kneeAngle);
+/** A hip within this many shin lengths of straight above the ankle is standing on that leg. */
+const STANDING_OFFSET = 0.5;
+const kneeIfStoodOn = measure(['hip', 'knee', 'ankle'], (hip, knee, ankle) =>
+  (Math.abs(hip.x - ankle.x) <= STANDING_OFFSET * distance(knee, ankle) ? jointAngle(hip, knee, ankle) : 0));
+/** Knee angle of the leg being stood on, not one reaching out for the next step; NaN between steps. */
+export const standingKnee = (side) => straighterOf(kneeIfStoodOn)(side) || NaN;
+const aboveToe = measure(['knee', 'ankle', 'toe'], (knee, ankle, toe) => (toe.y - knee.y) / (distance(knee, ankle) || NaN));
+/**
+ * Height of the lower knee above its own toes, in shin lengths: ~1 standing, ~0.1
+ * kneeling. Its own toes, because the two feet are at different depths and so not level on screen.
+ */
+export const lowerKneeHeight = (side) => {
+  if (![side.knee, side.far.knee].every(isVisible)) return NaN;
+  return aboveToe(side.knee.y > side.far.knee.y ? side : side.far);
+};
+/** How far one foot is ahead of the other, in torso lengths. */
+export const footStagger = (side) =>
+  ([side.ankle, side.far.ankle, side.shoulder, side.hip].every(isVisible)
+    ? Math.abs(side.ankle.x - side.far.ankle.x) / (distance(side.shoulder, side.hip) || NaN) : NaN);
 
 // ---------- both sides together (front view: { L, R }) ----------
 export const bothSides = (fn) => (pose) => (fn(pose.L) + fn(pose.R)) / 2;

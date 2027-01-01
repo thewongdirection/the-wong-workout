@@ -12,6 +12,7 @@
 //   lying     optional: done lying down, which the pose model finds harder
 //   phases    optional: what the effort and the return look like; ['up', 'down'] unless given
 //   alternating  optional: left and right take turns, and one rep is a full left-right cycle
+//   notJudged optional: what a viewer might expect to be graded but the camera can't tell, to follow "Not judged: "
 //   maturity  'beta' unless given: thresholds reasoned from biomechanics, not yet tuned
 //             on real footage. 'calibrated' marks the original four.
 // Areas and groups can have `keywords`: other words that find everything in them.
@@ -28,6 +29,7 @@ const HANG_FRONT = 'Film straight from the front or back, with the bar and your 
 const HANG_SIDE = 'Film from the side, with the bar and your feet in frame.';
 const FLOOR_SIDE = 'Film from the side, just above floor level, with your whole body in frame.';
 const ARMS_FRONT = 'Film straight from the front, with space on both sides for your arms.';
+const TRAVEL_SIDE = 'Film from the side at hip height, moving across the picture. Stand far enough back to keep your whole body in frame for at least 3 reps, and keep the phone still.';
 const NEAR_CYCLE = 'Reps are counted on the leg nearest the camera.';
 
 export const CATALOGUE = [
@@ -148,6 +150,11 @@ export const CATALOGUE = [
       { id: 'squatjump', name: 'Squat jump', pattern: 'jumpSquat', aliases: ['jump squat'], setup: 'Film from the side at hip height, with your feet in frame and space above your head.' },
       { id: 'jumpingjack', name: 'Jumping jack', pattern: 'jumpingJack', aliases: ['star jump'], setup: 'Film straight from the front, with your feet and fully raised hands in frame.' },
       { id: 'highknees', name: 'High knees', pattern: 'highKnees', alternating: true, aliases: ['running in place'], setup: `${SQUAT_SIDE} ${NEAR_CYCLE}` },
+    ] },
+    { id: 'hyrox', name: 'Hyrox', exercises: [
+      { id: 'wallball', name: 'Wall ball', pattern: 'wallBall', equipment: 'wall ball', aliases: ['wall ball shot', 'wall ball throw'], setup: 'Start with the ball in your hands. Film from the side with your whole body in frame and space above your raised hands.', notJudged: 'whether the ball hits the target, or whether you throw with both hands' },
+      { id: 'sandbaglunge', name: 'Sandbag lunge', pattern: 'walkingLunge', equipment: 'sandbag', aliases: ['walking lunge', 'sandbag walking lunge'], setup: TRAVEL_SIDE, notJudged: 'whether the bag stays on both shoulders, whether you change legs, extra steps, or a knee that stops just short of the floor' },
+      { id: 'burpeebroadjump', name: 'Burpee broad jump', pattern: 'burpeeBroadJump', aliases: ['BBJ', 'broad jump burpee'], setup: `${TRAVEL_SIDE} End the clip on your last landing.`, notJudged: 'a chest that stops just short of the floor, where you put your hands, or feet that pass your fingertips' },
     ] },
   ] },
   { id: 'pilates', name: 'Pilates', groups: [

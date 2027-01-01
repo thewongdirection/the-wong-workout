@@ -3,14 +3,14 @@
 // Exercise data by MoveKit (https://movekit.com), CC BY 4.0
 // (https://creativecommons.org/licenses/by/4.0/). Changed: only the exercises in our
 // catalogue, and only their muscles. Taken from data/exercises.json in
-// https://github.com/movekit-dev/exercise-database at commit 16db35f.
+// https://github.com/movekit-dev/exercise-database at commit 16db35f (the Hyrox three at a7d7720).
 //
 // Keyed by exercise id (see catalogue.js):
-//   source  the MoveKit exercise it was matched to
+//   source  the MoveKit exercise it was matched to, or two where it is one and then the other
 //   main    the muscles that do most of the work
 //   also    the muscles that help
 //   close   true where MoveKit has no such exercise and a near relative stands in:
-//           the same position held, or the same movement under another name
+//           the same position held, or the same movement under another name or with another load
 // These are what an exercise usually works, not something measured in the video.
 
 export const EXERCISE_MUSCLES = Object.freeze({
@@ -98,6 +98,9 @@ export const EXERCISE_MUSCLES = Object.freeze({
   squatjump: { source: 'jump-squats', main: ['Glutes', 'Quadriceps'], also: ['Hamstrings'] },
   jumpingjack: { source: 'jumping-jack', main: ['Quadriceps', 'Shoulders'], also: ['Glutes', 'Calves', 'Core', 'Adductors'] },
   highknees: { source: 'high-knees-running', main: ['Quadriceps', 'Calves'], also: ['Glutes', 'Hamstrings', 'Core'] },
+  wallball: { source: 'wall-ball', main: ['Quadriceps', 'Glutes', 'Shoulders'], also: ['Hamstrings', 'Core', 'Triceps', 'Calves'] },
+  sandbaglunge: { source: 'barbell-walking-lunge', main: ['Quadriceps'], also: ['Glutes', 'Hamstrings', 'Core', 'Calves'], close: true },
+  burpeebroadjump: { source: ['burpee', 'broad-jump'], main: ['Core', 'Chest', 'Quadriceps'], also: ['Glutes', 'Hamstrings', 'Calves'] },
   teaser: { source: 'teaser', main: ['Core'], also: ['Quadriceps', 'Adductors', 'Lower Back'] },
   deadbug: { source: 'dead-bug', main: ['Core'], also: [] },
   shoulderbridge: { source: 'glute-bridge', main: ['Glutes'], also: ['Hamstrings', 'Core'], close: true },

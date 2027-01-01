@@ -62,7 +62,7 @@ export const sumoSquat = pattern({ hipHeight: 0.15, lockout: 160, lowerSec: 1 },
   ],
 }));
 
-const uprightTorso = (deg, weight) => C.metricAtMost('torso', 'max', deg, {
+export const uprightTorso = (deg, weight) => C.metricAtMost('torso', 'max', deg, {
   id: 'torso_upright', label: 'Torso upright', weight, cue: 'Keep your torso tall; don’t fold forward over your front leg.' });
 
 export const lunge = pattern({ depth: 105, lockout: 155, lean: 30, lowerSec: 0.8 }, (o) => ({

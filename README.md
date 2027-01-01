@@ -2,7 +2,7 @@
 
 Grade your workout form in the browser, then get coached by Claude.
 
-Upload a short video of one of **99 exercises**: strength lifts, bodyweight moves, conditioning, Pilates mat work and timed holds such as planks and wall sits. The Wong Workout tracks your body frame by frame on your own device, counts reps (or times the hold), measures joint angles and tempo, scores your form against a set of checks, and plays your video back with a skeleton overlay. Press **Coach me**, and Claude turns the numbers into cues and drills for your weakest points.
+Upload a short video of one of **102 exercises**: strength lifts, bodyweight moves, conditioning, three Hyrox stations, Pilates mat work and timed holds such as planks and wall sits. The Wong Workout tracks your body frame by frame on your own device, counts reps (or times the hold), measures joint angles and tempo, scores your form against a set of checks, and plays your video back with a skeleton overlay. Press **Coach me**, and Claude turns the numbers into cues and drills for your weakest points.
 
 **Privacy:** the video never leaves your device. Only a compact, numbers-only summary (rep scores, failed check ids, angles, timings) is sent to Claude, and only when you ask. The page loads nothing from third parties: the pose model, its runtime and the fonts are all served from this site.
 
@@ -60,10 +60,10 @@ video ──► MediaPipe Pose (in browser) ──► 33 landmarks / frame
 | Upper body | Push, Pull, Arms, Shoulders, Holds |
 | Lower body | Squat & lunge, Hinge, glutes & hamstrings, Calves, Holds |
 | Core | Floor, Hanging, Holds |
-| Full body | Conditioning |
+| Full body | Conditioning, Hyrox |
 | Pilates | Core & flexion, Hips & legs, Back extension, Holds |
 
-`public/js/catalogue.js` is the full list. An exercise is a short entry that names a **movement pattern** and overrides only what differs, so 99 exercises share 45 patterns. To add one:
+`public/js/catalogue.js` is the full list. An exercise is a short entry that names a **movement pattern** and overrides only what differs, so 102 exercises share 48 patterns. To add one:
 
 ```js
 { id: 'frontsquat', name: 'Front squat', pattern: 'squat', options: { lean: 40 },
@@ -73,8 +73,9 @@ video ──► MediaPipe Pose (in browser) ──► 33 landmarks / frame
 Also add its muscles to `public/js/muscle-data.js`, or its id to `NO_MUSCLE_DATA` there. The tests pick the exercise up: they check the definition, count three synthetic reps (or time a synthetic hold) and send it through the coach contract. If its range of motion differs from its pattern's, add the range to `test/helpers/patterns.js`. A new kind of movement needs a new pattern, built from the shared checks, and one synthetic fault per check.
 
 - **Maturity.** The original four (bicep curl, squat, push-up, pull-up) are marked `calibrated`; everything else is `beta`: its thresholds are reasoned from biomechanics, not tuned on footage. The coach is told, so that it words borderline results carefully. (The original four have only been tuned on synthetic poses so far too; see `docs/PLAN.md`.)
-- **View.** Side-view exercises are graded on the body side that is easiest to see. Front-view exercises need both sides visible and can compare them.
+- **View.** Side-view exercises are graded on the body side that is easiest to see; the sandbag lunge and burpee broad jump also look at the far leg. Front-view exercises need both sides visible and can compare them.
 - **Alternating moves** (mountain climber, high knees, single leg stretch, scissors, dead bug, bird dog) count one rep per full left-right cycle, on the leg nearest the camera.
+- **Hyrox stations** (wall ball, sandbag lunge, burpee broad jump) are graded against the race's movement rules (singles rulebook, 2025/26) as far as a camera can tell. The pose model tracks the body, not the ball, the bag or the floor, so an entry can say what is `notJudged`: it is shown with the filming tip and under the form checks, and the coach is told. Every sandbag lunge is one rep, whichever leg leads.
 - **Timed holds** (`mode: 'hold'`) have a position to be in rather than reps. Time counts once the position has been kept for a second, and a hold breaks after half a second out of it. The position is looser than the form checks, so a sagging plank is still held time, but loses points.
 
 ### Result of a timed hold
