@@ -49,11 +49,6 @@ export function saveFile(blob, filename, { doc = globalThis.document, revokeAfte
   return true;
 }
 
-/** 'fast' on phones and tablets, which take minutes over the larger model; 'best' elsewhere. */
-export function defaultQuality({ userAgentData, matches = (query) => matchMedia(query).matches } = navigator) {
-  return userAgentData?.mobile || matches('(pointer: coarse)') ? 'fast' : 'best';
-}
-
 /** Stop the screen locking, which would halt the video, where supported. Returns a function to allow it again. */
 export function keepScreenOn(wakeLock = navigator.wakeLock) {
   const lock = wakeLock?.request('screen').catch(() => null);

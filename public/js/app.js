@@ -8,7 +8,7 @@ import { getExercise } from './exercises.js';
 import { drawOverlay, labelZoom } from './overlay.js';
 import { QUALITY } from './models.js';
 import { initPicker } from './picker.js';
-import { coachErrorText, defaultQuality, keepScreenOn, requestCoaching, saveFile, savesData } from './platform.js';
+import { coachErrorText, keepScreenOn, requestCoaching, saveFile, savesData } from './platform.js';
 import { loadPrefs, savePrefs } from './prefs.js';
 import { extensionFor, recordAnnotatedVideo } from './recorder.js';
 import { describeResults } from './report.js';
@@ -355,7 +355,7 @@ initTheme();
   state.recent = cleanRecent(prefs.recent);
   state.tracking = ['best', 'fast'].includes(prefs.tracking) ? prefs.tracking : null;
   setChoice(knownExerciseId(prefs.exercise));
-  for (const [name, value] of [['unit', prefs.unit], ['quality', state.tracking ?? defaultQuality()]]) {
+  for (const [name, value] of [['unit', prefs.unit], ['quality', state.tracking]]) {
     const input = value && form.querySelector(`input[name="${name}"][value="${CSS.escape(value)}"]`);
     if (input) input.checked = true;
   }

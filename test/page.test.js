@@ -57,6 +57,11 @@ describe('page and scripts stay in step', () => {
     assert.ok(!listed.includes('js/pose.js')); // loaded once there is a video
   });
 
+  it('starts on the more accurate tracking, on every device', async () => {
+    const checked = [...(await read('index.html')).matchAll(/name="quality" value="(\w+)" checked/g)].map((m) => m[1]);
+    assert.deepEqual(checked, ['best']);
+  });
+
   it('describes the faster tracking as it is', async () => {
     assert.ok((await read('index.html')).includes('Faster checks half as many frames.'));
     assert.equal(QUALITY.fast.fps, QUALITY.best.fps / 2);
